@@ -136,16 +136,22 @@ func TestRemovedNodeGeminiOptionsStayRejected(t *testing.T) {
 func TestAGYBindRequiresExplicitGeminiCLIOptIn(t *testing.T) {
 	base := []string{"review", "--agent", "gemini", "--model", "gemini-test", "--fixture", "x"}
 	o, err := parse(base)
-	if err != nil || o.allowAGYBind {
-		t.Fatalf("agy bind should be denied by default: options=%+v err=%v", o, err)
+	if err != nil || o.allowAGYBind || o.allowAGYLoopback {
+		t.Fatalf("agy network permissions should be denied by default: options=%+v err=%v", o, err)
 	}
 	o, err = parse(append(append([]string{}, base...), "--allow-agy-bind"))
-	if err != nil || !o.allowAGYBind {
-		t.Fatalf("explicit Gemini CLI bind opt-in rejected: options=%+v err=%v", o, err)
+	if err != nil || !o.allowAGYBind || o.allowAGYLoopback {
+		t.Fatalf("explicit socket-bind-only opt-in rejected: options=%+v err=%v", o, err)
+	}
+	o, err = parse(append(append([]string{}, base...), "--allow-agy-loopback"))
+	if err != nil || o.allowAGYBind || !o.allowAGYLoopback {
+		t.Fatalf("loopback opt-in should work alone: options=%+v err=%v", o, err)
 	}
 	for _, args := range [][]string{
 		{"review", "--agent", "codex", "--model", "gpt-test", "--fixture", "x", "--allow-agy-bind"},
+		{"review", "--agent", "codex", "--model", "gpt-test", "--fixture", "x", "--allow-agy-loopback"},
 		{"review", "--agent", "gemini", "--transport", "api", "--model", "gemini-test", "--fixture", "x", "--allow-agy-bind"},
+		{"review", "--agent", "gemini", "--transport", "api", "--model", "gemini-test", "--fixture", "x", "--allow-agy-loopback"},
 	} {
 		if _, err := parse(args); err == nil {
 			t.Fatalf("non-Gemini-CLI bind opt-in accepted: %v", args)

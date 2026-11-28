@@ -34,6 +34,8 @@ const (
 var cliTargets = map[string]map[string]bool{
 	"codex": {"api.openai.com": true, "chatgpt.com": true},
 	"gemini": {
+		"daily-cloudcode-pa.googleapis.com":         true,
+		"www.googleapis.com":                        true,
 		"cloudcode-pa.googleapis.com":               true,
 		"daily-cloudcode-pa.sandbox.googleapis.com": true,
 		"antigravity.google.com":                    true,
@@ -135,6 +137,9 @@ func requestCLI(ctx context.Context, cfg Config, system, prompt string) ([]byte,
 		}
 		args = []string{"exec", "--ignore-user-config", "--ignore-rules", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "-c", "project_root_markers=[]", "-c", "features.shell_tool=false", "-c", "features.apply_patch_freeform=false", "-c", "features.apps=false", "-c", "features.plugins=false", "-c", "features.remote_plugin=false", "-c", "features.hooks=false", "-c", "web_search=\"disabled\"", "-c", "model_reasoning_effort=\"low\"", "-c", "model_instructions_file=" + strconv.Quote(instructionsPath), "--output-schema", schemaPath, "--output-last-message", resultPath, "--json", "--model", cfg.Model, "-"}
 	} else {
+		if err = stageHostAGYAuth(ctx, work); err != nil {
+			return nil, Usage{}, err
+		}
 		settings := map[string]any{"toolPermission": "strict", "agentMode": "plan", "allowNonWorkspaceAccess": false, "disableSlashCommands": true, "permissions": map[string]any{"deny": []string{"command(*)", "read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "mcp(*)"}}, "historySize": 0}
 		data, _ := json.Marshal(settings)
 		settingsPath := filepath.Join(work, "settings.json")
@@ -156,7 +161,7 @@ func requestCLI(ctx context.Context, cfg Config, system, prompt string) ([]byte,
 	}
 	defer closeProxy()
 	env = append(env, "HTTPS_PROXY="+proxyURL, "https_proxy="+proxyURL, "HTTP_PROXY="+proxyURL, "http_proxy="+proxyURL)
-	profile, err := nativeSandboxProfile(work, binary, proxyAddress, cfg.Name, cfg.AllowAGYBind)
+	profile, err := nativeSandboxProfile(work, binary, proxyAddress, cfg.Name, cfg.AllowAGYBind, cfg.AllowAGYLoopback)
 	if err != nil {
 		return nil, Usage{}, err
 	}
@@ -304,7 +309,7 @@ func stageCodexAuth(from, to string) error {
 	return nil
 }
 
-func nativeSandboxProfile(work, executable, proxyAddress, provider string, allowAGYBind bool) (string, error) {
+func nativeSandboxProfile(work, executable, proxyAddress, provider string, allowAGYBind, allowAGYLoopback bool) (string, error) {
 	_, port, err := net.SplitHostPort(proxyAddress)
 	if err != nil || port == "" {
 		return "", errors.New("invalid local proxy endpoint")
@@ -312,7 +317,7 @@ func nativeSandboxProfile(work, executable, proxyAddress, provider string, allow
 	if !filepath.IsAbs(work) || !filepath.IsAbs(executable) {
 		return "", errors.New("invalid sandbox path")
 	}
-	if allowAGYBind && provider != "gemini" {
+	if (allowAGYBind || allowAGYLoopback) && provider != "gemini" {
 		return "", errors.New("bind permission is only available for Antigravity CLI (agy)")
 	}
 	q := strconv.Quote
@@ -334,9 +339,13 @@ func nativeSandboxProfile(work, executable, proxyAddress, provider string, allow
 (allow process-exec* (literal ` + q(executable) + `))
 (allow network-outbound (remote tcp "localhost:` + port + `"))
 `
-	if allowAGYBind {
+	if allowAGYBind || allowAGYLoopback {
 		// Explicit user opt-in: macOS cannot reliably scope bind to localhost or port zero.
 		profile += "(allow network-bind)\n"
+	}
+	if allowAGYLoopback {
+		// Listener creation is allowed; accept/connect filtering limits application traffic to loopback.
+		profile += "(allow network-inbound (local ip \"localhost:*\"))\n(allow network-outbound (remote ip \"localhost:*\"))\n"
 	}
 	profile += fmt.Sprintf("(allow ipc-posix-shm-read-data (ipc-posix-name %s))\n", q(fmt.Sprintf("apple.cfprefs.%dv1", os.Getuid())))
 	if provider == "codex" {
@@ -551,7 +560,7 @@ func decodeAGYStream(data []byte, model string) ([]byte, Usage, error) {
 				return nil, Usage{}, errors.New("AGY attempted a tool or subagent")
 			}
 			switch event.Step.Type {
-			case "user_input", "agent_response", "checkpoint":
+			case "user_input", "agent_response", "checkpoint", "finish":
 			default:
 				return nil, Usage{}, errors.New("AGY emitted an unsupported step")
 			}

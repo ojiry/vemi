@@ -20,7 +20,7 @@ import (
 )
 
 type options struct {
-	prepareOnly, allowAGYBind                                                  bool
+	prepareOnly, allowAGYBind, allowAGYLoopback                                bool
 	transport, agentBin, authHome                                              string
 	contextBytes                                                               int
 	agent, fixture, repo, reviewer, base, githubTokenFile, apiKeyFile, scanner string
@@ -32,7 +32,7 @@ type options struct {
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "VEMI performs a read-only static review of an assigned pull request or local fixture.")
 	fmt.Fprintln(w, "\nUsage:\n  vemi review --fixture DIR --prepare-only\n  vemi review --agent codex|gemini --model MODEL --fixture DIR\n  vemi review --agent codex|gemini --model MODEL --repo OWNER/REPO --reviewer NAME [--base BRANCH] [--pr NUMBER]")
-	fmt.Fprintln(w, "\nOptions:\n  --model NAME          explicit model id (required for review)\n  --transport cli|api   inference transport (default: cli)\n  --agent-bin PATH      native CLI executable override\n  --auth-home DIR       Codex authentication home\n  --allow-agy-bind      allow agy socket binding only (macOS; explicit opt-in)\n  --context-bytes N     evidence JSON budget (default: 24576)\n  --prepare-only        prepare context without inference or credentials\n  --api-key-file PATH   private provider API key file (or provider environment)\n  --github-token-file PATH  private GitHub token file (optional for public repositories)\n  --timeout DURATION    review time limit (default: 3m)\n  --gitleaks PATH       secret scanner executable")
+	fmt.Fprintln(w, "\nOptions:\n  --model NAME          explicit model id (required for review)\n  --transport cli|api   inference transport (default: cli)\n  --agent-bin PATH      native CLI executable override\n  --auth-home DIR       Codex authentication home\n  --allow-agy-bind      allow agy socket binding only (macOS; explicit opt-in)\n  --allow-agy-loopback  allow agy localhost service (Gemini CLI only)\n  --context-bytes N     evidence JSON budget (default: 24576)\n  --prepare-only        prepare context without inference or credentials\n  --api-key-file PATH   private provider API key file (or provider environment)\n  --github-token-file PATH  private GitHub token file (optional for public repositories)\n  --timeout DURATION    review time limit (default: 3m)\n  --gitleaks PATH       secret scanner executable")
 }
 
 func parse(args []string) (options, error) {
@@ -61,6 +61,7 @@ func parseTo(args []string, helpOut io.Writer) (options, error) {
 	fs.StringVar(&o.agentBin, "agent-bin", "", "native CLI executable")
 	fs.StringVar(&o.authHome, "auth-home", "", "Codex authentication home")
 	fs.BoolVar(&o.allowAGYBind, "allow-agy-bind", false, "allow agy socket binding only on macOS")
+	fs.BoolVar(&o.allowAGYLoopback, "allow-agy-loopback", false, "allow agy localhost service on macOS")
 	fs.IntVar(&o.contextBytes, "context-bytes", agent.DefaultContextBytes, "evidence byte budget")
 	fs.BoolVar(&o.prepareOnly, "prepare-only", false, "prepare context without inference")
 	fs.StringVar(&o.apiKeyFile, "api-key-file", "", "private provider API key file")
@@ -88,8 +89,8 @@ func parseTo(args []string, helpOut io.Writer) (options, error) {
 	if o.transport == "api" && (o.agentBin != "" || o.authHome != "") {
 		return o, errors.New("CLI options require --transport cli")
 	}
-	if o.allowAGYBind && (o.agent != "gemini" || o.transport != "cli") {
-		return o, errors.New("--allow-agy-bind requires --agent gemini and --transport cli (agy)")
+	if (o.allowAGYBind || o.allowAGYLoopback) && (o.agent != "gemini" || o.transport != "cli") {
+		return o, errors.New("agy sandbox opt-ins require --agent gemini and --transport cli")
 	}
 	if o.authHome != "" && (o.agent != "codex" || o.transport != "cli") {
 		return o, errors.New("authentication home override requires Codex CLI")
@@ -229,7 +230,7 @@ func run(ctx context.Context, o options, out io.Writer) error {
 			return err
 		}
 	}
-	cfg := agent.Config{Transport: o.transport, Binary: o.agentBin, AuthHome: o.authHome, Name: o.agent, Model: o.model, APIKey: key, ContextBytes: o.contextBytes, AllowAGYBind: o.allowAGYBind}
+	cfg := agent.Config{Transport: o.transport, Binary: o.agentBin, AuthHome: o.authHome, Name: o.agent, Model: o.model, APIKey: key, ContextBytes: o.contextBytes, AllowAGYBind: o.allowAGYBind, AllowAGYLoopback: o.allowAGYLoopback}
 	report, err := agent.Run(ctx, cfg, snap)
 	if err != nil {
 		if report.Requests > 0 {

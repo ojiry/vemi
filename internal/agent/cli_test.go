@@ -57,6 +57,7 @@ func TestDecodeCodexCLIEventsRejectsInvalidOrMultipleUsage(t *testing.T) {
 func TestDecodeAGYStreamStructuredResultAndUsage(t *testing.T) {
 	stream := `{"event":"init","init":{"permission_mode":"strict","model":"gemini-3.8-flash-low"}}
 {"event":"step_update","step_update":{"step_type":"agent_response"}}
+{"event":"step_update","step_update":{"step_type":"finish"}}
 {"event":"result","result":{"status":"SUCCESS","structured_output":{"verdict":"clean","findings":[]},"usage":{"input_tokens":90,"output_tokens":22,"thinking_tokens":8,"cache_read_tokens":10,"total_tokens":112}}}`
 	out, usage, err := decodeAGYStream([]byte(stream), "gemini-3.8-flash-low")
 	if err != nil {
@@ -91,7 +92,7 @@ func TestDecodeAGYStreamRejectsPolicyMismatchToolsAndSubagents(t *testing.T) {
 }
 
 func TestNativeSandboxProfileIsDenyByDefaultAndLocalProxyOnly(t *testing.T) {
-	profile, err := nativeSandboxProfile("/tmp/vemi-work", "/opt/homebrew/bin/agy", "127.0.0.1:43210", "gemini", false)
+	profile, err := nativeSandboxProfile("/tmp/vemi-work", "/opt/homebrew/bin/agy", "127.0.0.1:43210", "gemini", false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +110,7 @@ func TestNativeSandboxProfileIsDenyByDefaultAndLocalProxyOnly(t *testing.T) {
 
 func TestNativeSandboxAllowsOnlyCodexVersionRootRead(t *testing.T) {
 	binary := "/opt/homebrew/Caskroom/codex/0.171.0/bin/codex"
-	profile, err := nativeSandboxProfile("/tmp/vemi-work", binary, "127.0.0.1:43210", "codex", false)
+	profile, err := nativeSandboxProfile("/tmp/vemi-work", binary, "127.0.0.1:43210", "codex", false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +174,7 @@ func TestNativeProxyRejectsUnauthorizedAndForbiddenRequestsWithoutDial(t *testin
 }
 
 func TestAGYBindOptInDoesNotPermitInboundOrOtherOutbound(t *testing.T) {
-	profile, err := nativeSandboxProfile("/tmp/vemi-work", "/trusted/agy", "127.0.0.1:43210", "gemini", true)
+	profile, err := nativeSandboxProfile("/tmp/vemi-work", "/trusted/agy", "127.0.0.1:43210", "gemini", true, false)
 	if err != nil || !strings.Contains(profile, "(allow network-bind)") {
 		t.Fatal("explicit agy bind permission missing")
 	}
@@ -185,7 +186,7 @@ func TestAGYBindOptInDoesNotPermitInboundOrOtherOutbound(t *testing.T) {
 	if !strings.Contains(profile, `(remote tcp "localhost:43210")`) {
 		t.Fatal("fixed proxy restriction missing")
 	}
-	if _, err := nativeSandboxProfile("/tmp/vemi-work", "/trusted/codex", "127.0.0.1:43210", "codex", true); err == nil {
+	if _, err := nativeSandboxProfile("/tmp/vemi-work", "/trusted/codex", "127.0.0.1:43210", "codex", true, false); err == nil {
 		t.Fatal("Codex accepted agy bind opt-in")
 	}
 }
@@ -197,5 +198,25 @@ func TestAGYDiagnosticDistinguishesListenFromBindDenial(t *testing.T) {
 	}
 	if strings.Contains(message, "127.0.0.1") {
 		t.Fatal("raw provider diagnostics were echoed")
+	}
+}
+
+func TestAGYLoopbackOptInStaysLocalAndIncludesBind(t *testing.T) {
+	profile, err := nativeSandboxProfile("/tmp/vemi-work", "/trusted/agy", "127.0.0.1:43210", "gemini", false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rule := range []string{`(allow network-bind)`, `(allow network-inbound (local ip "localhost:*"))`, `(allow network-outbound (remote ip "localhost:*"))`, `(remote tcp "localhost:43210")`} {
+		if !strings.Contains(profile, rule) {
+			t.Fatal("missing loopback-only permission")
+		}
+	}
+	for _, bad := range []string{`(allow network-inbound)`, `(remote ip "*:`, `remote udp`, "system-socket"} {
+		if strings.Contains(profile, bad) {
+			t.Fatal("loopback opt-in grants unrelated networking")
+		}
+	}
+	if _, err := nativeSandboxProfile("/tmp/vemi-work", "/trusted/codex", "127.0.0.1:43210", "codex", false, true); err == nil {
+		t.Fatal("Codex accepted agy loopback permission")
 	}
 }

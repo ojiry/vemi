@@ -26,8 +26,9 @@ func TestLiveReviewEvaluation(t *testing.T) {
 	}
 
 	allowAGYBind := os.Getenv("VEMI_LIVE_ALLOW_AGY_BIND") == "1"
-	if allowAGYBind && agentName != "gemini" {
-		t.Fatal("VEMI_LIVE_ALLOW_AGY_BIND=1 requires VEMI_LIVE_AGENT=gemini")
+	allowAGYLoopback := os.Getenv("VEMI_LIVE_ALLOW_AGY_LOOPBACK") == "1"
+	if (allowAGYBind || allowAGYLoopback) && agentName != "gemini" {
+		t.Fatal("agy sandbox opt-ins require VEMI_LIVE_AGENT=gemini")
 	}
 
 	fixtures := []struct {
@@ -50,7 +51,7 @@ func TestLiveReviewEvaluation(t *testing.T) {
 			}
 			o := options{
 				agent: agentName, model: model, transport: "cli", fixture: fixturePath,
-				authHome: os.Getenv("VEMI_LIVE_AUTH_HOME"), allowAGYBind: allowAGYBind,
+				authHome: os.Getenv("VEMI_LIVE_AUTH_HOME"), allowAGYBind: allowAGYBind, allowAGYLoopback: allowAGYLoopback,
 				contextBytes: agent.DefaultContextBytes, timeout: 90 * time.Second,
 			}
 			if binary := os.Getenv("VEMI_LIVE_BINARY"); binary != "" {
