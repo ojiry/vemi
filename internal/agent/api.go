@@ -69,7 +69,7 @@ func Run(ctx context.Context, cfg Config, snap source.Snapshot) (Report, error) 
 		return report, errors.New("unsupported inference transport")
 	}
 	if cfg.GeminiCLI && (cfg.Name != "gemini" || cfg.Transport != "cli") || cfg.Node != "" && !cfg.GeminiCLI {
-		return report, errors.New("official Gemini CLI options require Gemini CLI transport")
+		return report, errors.New("Gemini CLI (gemini) options require Gemini CLI transport")
 	}
 	packet, err := Prepare(snap, cfg.ContextBytes)
 	if err != nil {

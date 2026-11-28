@@ -21,7 +21,7 @@ func TestDecodeOfficialGeminiJSONUsesCLIStatsAndRejectsUnsafeOutput(t *testing.T
 	data := officialGeminiJSON(0, model)
 	out, usage, err := decodeOfficialGeminiJSON([]byte(data), "gemini-2.5-flash")
 	if err != nil {
-		t.Fatalf("valid official CLI response rejected: %v", err)
+		t.Fatalf("valid Gemini CLI response rejected: %v", err)
 	}
 	if string(out) != `{"verdict":"clean","findings":[]}` || usage.InputTokens != 100 || usage.OutputTokens != 20 || usage.TotalTokens != 120 || usage.CachedInputTokens != 12 || usage.ReasoningTokens != 4 {
 		t.Fatalf("unexpected result or usage: %s %+v", out, usage)
@@ -35,7 +35,7 @@ func TestDecodeOfficialGeminiJSONUsesCLIStatsAndRejectsUnsafeOutput(t *testing.T
 		strings.Replace(data, `"totalErrors":0`, `"totalErrors":1`, 1),
 	} {
 		if _, _, err := decodeOfficialGeminiJSON([]byte(input), "gemini-2.5-flash"); err == nil {
-			t.Fatal("invalid official CLI response was accepted")
+			t.Fatal("invalid Gemini CLI response was accepted")
 		}
 	}
 	if _, _, err := decodeOfficialGeminiJSON([]byte(data), "gemini-2.5-pro"); err == nil {
@@ -56,7 +56,7 @@ func TestResolveOfficialGeminiScriptRequiresInstalledGoogleBundle(t *testing.T) 
 func TestOfficialGeminiInputIncludesSchemaAndEvidence(t *testing.T) {
 	input := officialGeminiInput("system", "{\"files\":[]}")
 	if !strings.Contains(input, schema) || !strings.HasSuffix(input, "Snapshot evidence:\n{\"files\":[]}") {
-		t.Fatal("official Gemini input omitted the output schema or evidence")
+		t.Fatal("Gemini CLI input omitted the output schema or evidence")
 	}
 }
 

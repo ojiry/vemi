@@ -16,15 +16,15 @@ import (
 
 const officialGeminiTimeout = 90 * time.Second
 
-// requestOfficialGeminiCLI runs the installed Google Gemini CLI with a staged login
+// requestOfficialGeminiCLI runs the installed Gemini CLI (gemini) with a staged login
 // and a deny-by-default macOS sandbox. The repository and host configuration are
 // never exposed to the child process.
 func requestOfficialGeminiCLI(ctx context.Context, cfg Config, system, prompt string) ([]byte, Usage, error) {
 	if runtime.GOOS != "darwin" {
-		return nil, Usage{}, errors.New("official Gemini CLI isolation requires macOS sandbox-exec")
+		return nil, Usage{}, errors.New("Gemini CLI (gemini) isolation requires macOS sandbox-exec")
 	}
 	if !modelPattern.MatchString(cfg.Model) || !geminiModelRE.MatchString(cfg.Model) {
-		return nil, Usage{}, errors.New("invalid official Gemini CLI model id")
+		return nil, Usage{}, errors.New("invalid Gemini CLI (gemini) model id")
 	}
 	if strings.TrimSpace(system) == "" || strings.TrimSpace(prompt) == "" || len(system) > 32*1024 || len(prompt) > 512*1024 {
 		return nil, Usage{}, errors.New("invalid CLI review input")
@@ -136,7 +136,7 @@ func requestOfficialGeminiCLI(ctx context.Context, cfg Config, system, prompt st
 	var stdout, stderr cliBuffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err = cmd.Start(); err != nil {
-		return nil, Usage{}, errors.New("official Gemini CLI could not start inside the OS sandbox")
+		return nil, Usage{}, errors.New("Gemini CLI (gemini) could not start inside the OS sandbox")
 	}
 	if cfg.onRequest != nil {
 		cfg.onRequest()
@@ -145,7 +145,7 @@ func requestOfficialGeminiCLI(ctx context.Context, cfg Config, system, prompt st
 	err = cmd.Wait()
 	_ = syscall.Kill(-pid, syscall.SIGKILL)
 	if stdout.exceeded || stderr.exceeded {
-		return nil, Usage{}, errors.New("official Gemini CLI output exceeds limit")
+		return nil, Usage{}, errors.New("Gemini CLI (gemini) output exceeds limit")
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -159,7 +159,7 @@ func requestOfficialGeminiCLI(ctx context.Context, cfg Config, system, prompt st
 		if errors.As(err, &exitErr) {
 			code = fmt.Sprint(exitErr.ExitCode())
 		}
-		return nil, Usage{}, fmt.Errorf("official Gemini CLI failed (exit %s)", code)
+		return nil, Usage{}, fmt.Errorf("Gemini CLI (gemini) failed (exit %s)", code)
 	}
 	return decodeOfficialGeminiJSON(stdout.Bytes(), cfg.Model)
 }
@@ -170,20 +170,20 @@ func resolveOfficialGeminiScript(explicit string) (string, string, error) {
 		var err error
 		path, err = exec.LookPath("gemini")
 		if err != nil {
-			return "", "", errors.New("official Gemini CLI script not found; provide --agent-bin")
+			return "", "", errors.New("Gemini CLI (gemini) script not found; provide --agent-bin")
 		}
 	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
-		return "", "", errors.New("invalid official Gemini CLI path")
+		return "", "", errors.New("invalid Gemini CLI (gemini) path")
 	}
 	script, err := filepath.EvalSymlinks(abs)
 	if err != nil || filepath.Ext(script) != ".js" || filepath.Base(script) != "gemini.js" {
-		return "", "", errors.New("official Gemini CLI must resolve to the installed gemini.js bundle")
+		return "", "", errors.New("Gemini CLI (gemini) must resolve to the installed gemini.js bundle")
 	}
 	st, err := os.Stat(script)
 	if err != nil || !st.Mode().IsRegular() {
-		return "", "", errors.New("invalid official Gemini CLI bundle")
+		return "", "", errors.New("invalid Gemini CLI (gemini) bundle")
 	}
 	modulesRoot := ""
 	for dir := filepath.Dir(script); ; dir = filepath.Dir(dir) {
@@ -206,7 +206,7 @@ func resolveOfficialGeminiScript(explicit string) (string, string, error) {
 	manifestPath := filepath.Join(modulesRoot, "@google", "gemini-cli", "package.json")
 	manifestStat, err := os.Lstat(manifestPath)
 	if err != nil || !manifestStat.Mode().IsRegular() || manifestStat.Size() > 32*1024 {
-		return "", "", errors.New("official Gemini CLI package manifest is unavailable")
+		return "", "", errors.New("Gemini CLI (gemini) package manifest is unavailable")
 	}
 	manifest, err := os.ReadFile(manifestPath)
 	var packageInfo struct {
@@ -214,7 +214,7 @@ func resolveOfficialGeminiScript(explicit string) (string, string, error) {
 		Version string `json:"version"`
 	}
 	if err != nil || json.Unmarshal(manifest, &packageInfo) != nil || packageInfo.Name != "@google/gemini-cli" || packageInfo.Version == "" {
-		return "", "", errors.New("official Gemini CLI package manifest is invalid")
+		return "", "", errors.New("Gemini CLI (gemini) package manifest is invalid")
 	}
 	return script, modulesRoot, nil
 }
@@ -292,25 +292,25 @@ type officialGeminiModel struct {
 func decodeOfficialGeminiJSON(data []byte, model string) ([]byte, Usage, error) {
 	var envelope officialGeminiEnvelope
 	if len(data) == 0 || len(data) > cliOutputLimit || decodeStrict(data, &envelope, false) != nil {
-		return nil, Usage{}, errors.New("official Gemini CLI returned invalid JSON")
+		return nil, Usage{}, errors.New("Gemini CLI (gemini) returned invalid JSON")
 	}
 	if envelope.Response == nil || strings.TrimSpace(*envelope.Response) == "" || envelope.Stats == nil || envelope.SessionID == "" || len(envelope.Warnings) != 0 || len(envelope.Error) != 0 && string(envelope.Error) != "null" {
-		return nil, Usage{}, errors.New("official Gemini CLI returned an error or incomplete response")
+		return nil, Usage{}, errors.New("Gemini CLI (gemini) returned an error or incomplete response")
 	}
 	stats := envelope.Stats
 	if stats.Tools.TotalCalls == nil || *stats.Tools.TotalCalls != 0 || stats.Tools.TotalSuccess != 0 || stats.Tools.TotalFail != 0 || stats.Files.TotalLinesAdded != 0 || stats.Files.TotalLinesRemoved != 0 {
-		return nil, Usage{}, errors.New("official Gemini CLI attempted a tool or file change")
+		return nil, Usage{}, errors.New("Gemini CLI (gemini) attempted a tool or file change")
 	}
 	if len(stats.Models) != 1 {
-		return nil, Usage{}, errors.New("official Gemini CLI returned an unexpected model set")
+		return nil, Usage{}, errors.New("Gemini CLI (gemini) returned an unexpected model set")
 	}
 	actualModel, metrics := firstOfficialGeminiModel(stats.Models)
 	if actualModel != model || metrics.API.TotalRequests == nil || *metrics.API.TotalRequests < 1 || metrics.API.TotalErrors != 0 || len(metrics.API.ErrorsByType) != 0 {
-		return nil, Usage{}, errors.New("official Gemini CLI model or request metadata mismatch")
+		return nil, Usage{}, errors.New("Gemini CLI (gemini) model or request metadata mismatch")
 	}
 	t := metrics.Tokens
 	if t.Input == nil || t.Prompt == nil || t.Candidates == nil || t.Total == nil || t.Cached == nil || t.Thoughts == nil || t.Tool == nil || *t.Input < 0 || *t.Prompt < 0 || *t.Candidates < 0 || *t.Total < 0 || *t.Cached < 0 || *t.Thoughts < 0 || *t.Tool < 0 || *t.Input != *t.Prompt-*t.Cached || *t.Cached > *t.Prompt || *t.Thoughts > int(^uint(0)>>1)-*t.Candidates || *t.Tool != 0 {
-		return nil, Usage{}, errors.New("official Gemini CLI returned invalid token metadata")
+		return nil, Usage{}, errors.New("Gemini CLI (gemini) returned invalid token metadata")
 	}
 	usage := Usage{InputTokens: *t.Prompt, OutputTokens: *t.Candidates + *t.Thoughts, ReasoningTokens: *t.Thoughts, CachedInputTokens: *t.Cached, TotalTokens: *t.Total}
 	if err := validateCLIUsage(usage); err != nil {

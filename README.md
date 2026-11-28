@@ -4,6 +4,8 @@ VEMI is a Go reviewer for public GitHub pull requests assigned directly to a rev
 
 The default inference transport invokes the selected native provider CLI using its existing sign-in. `--transport api` opts in to direct OpenAI or Gemini HTTP requests instead. The Go module uses only the standard library; Gitleaks is required for secret scanning.
 
+Google provides both the official Antigravity CLI (`agy`) and the official Gemini CLI (`gemini`). See Google's [Antigravity CLI documentation](https://antigravity.google/docs/getting-started?tab=cli) and [Gemini CLI repository](https://github.com/google-gemini/gemini-cli). VEMI's default Google CLI backend is Antigravity CLI (`agy`); `--gemini-cli` explicitly selects the Node-based Gemini CLI (`gemini`).
+
 ## Build and checks
 
 Requirements: Go 1.23 or later and Gitleaks 8.30.0 or later. Native CLI isolation currently requires macOS; direct API transport does not require a provider CLI.
@@ -36,13 +38,13 @@ bin/vemi review --agent codex --model CODEX_MODEL_ID --fixture fixtures/regressi
 bin/vemi review --agent gemini --model GEMINI_MODEL_ID --fixture fixtures/regression
 ```
 
-Use `--agent-bin` to select the native executable. `--auth-home` overrides the authentication home for Codex or the explicitly selected official Gemini CLI. Codex sign-in is copied into a temporary home with restrictive permissions; agy uses its current user's native sign-in. No provider API key is required for this transport. Model names are never selected or upgraded automatically.
+Use `--agent-bin` to select the native executable. `--auth-home` overrides the authentication home for Codex or the explicitly selected Gemini CLI (`gemini`). Codex sign-in is copied into a temporary home with restrictive permissions; Antigravity CLI (`agy`) uses its current user's native sign-in. No provider API key is required for this transport. Model names are never selected or upgraded automatically.
 
-**Verified fixture:** the current Codex CLI path with `gpt-6-luna` identified the seeded regression at `calc.go:5` (7,758 input and 35 output tokens; 182 source bytes, 313 evidence bytes). CLI instructions contribute substantial overhead beyond the evidence. This single case does not establish review accuracy or an optimal token budget. Gemini agy still fails during initialization under the current restrictions; its required localhost ephemeral-port bind remains denied, and no bind permission has been added.
+**Verified fixture:** the current Codex CLI path with `gpt-6-luna` identified the seeded regression at `calc.go:5` (7,758 input and 35 output tokens; 182 source bytes, 313 evidence bytes). CLI instructions contribute substantial overhead beyond the evidence. This single case does not establish review accuracy or an optimal token budget. Antigravity CLI (`agy`) still fails during initialization under the current restrictions; its required localhost ephemeral-port bind remains denied, and no bind permission has been added.
 
-## Official Gemini CLI alternative
+## Gemini CLI (`gemini`) compatibility option
 
-The native agy backend initializes a local language server even in headless mode. The current OS boundary denies its listener. `--gemini-cli` explicitly selects the official Node-based Gemini CLI, which can reach authentication without adding listener permissions:
+The Antigravity CLI (`agy`) backend initializes a local language server even in headless mode. The current OS boundary denies its listener before authentication. Google's [Gemini CLI migration guide](https://antigravity.google/docs/cli/gcli-migration/) describes moving from the legacy Gemini CLI configuration to Antigravity CLI (`agy`). VEMI retains `--gemini-cli` as a compatibility option for the separate Node-based Gemini CLI (`gemini`), which can reach authentication without adding listener permissions:
 
 ```sh
 bin/vemi review --agent gemini --gemini-cli --model GEMINI_MODEL_ID \
@@ -50,7 +52,7 @@ bin/vemi review --agent gemini --gemini-cli --model GEMINI_MODEL_ID \
   --fixture fixtures/regression
 ```
 
-If `gemini` and `node` are on PATH, their paths may be omitted. VEMI copies only the private OAuth credentials into a temporary home. It never installs dependencies or switches CLI variants automatically. The installed official CLI is 0.71.1; its saved login was rejected by Google with `invalid_grant`, so a live review through this alternative still needs a valid login. VEMI does not renew the original login or launch an interactive sign-in.
+If `gemini` and `node` are on PATH, their paths may be omitted. VEMI copies only the private OAuth credentials into a temporary home. It never installs dependencies or switches CLI variants automatically. The installed Gemini CLI (`gemini`) is 0.71.1; its cached OAuth login was rejected by Google with `invalid_grant`. This result concerns Gemini CLI (`gemini`); Antigravity CLI (`agy`) was blocked before authentication. VEMI does not renew the original login or launch an interactive sign-in.
 
 ## Opt in to direct API requests
 
@@ -87,7 +89,7 @@ VEMI_LIVE_AGENT=codex VEMI_LIVE_MODEL=gpt-6-luna \
   go test ./cmd/vemi -run '^TestLiveReviewEvaluation$' -count=1 -v
 ```
 
-Optional variables are `VEMI_LIVE_BINARY`, `VEMI_LIVE_AUTH_HOME`, and, for the official Gemini CLI, `VEMI_LIVE_GEMINI_CLI=1` with `VEMI_LIVE_NODE`. Each case invokes the CLI once, sequentially, with a 90-second limit. These tests incur provider usage and never execute fixture source.
+Optional variables are `VEMI_LIVE_BINARY`, `VEMI_LIVE_AUTH_HOME`, and, for Gemini CLI (`gemini`), `VEMI_LIVE_GEMINI_CLI=1` with `VEMI_LIVE_NODE`. Each case invokes the CLI once, sequentially, with a 90-second limit. These tests incur provider usage and never execute fixture source.
 
 On 2026-11-28, Codex with `gpt-6-luna` passed all three cases:
 

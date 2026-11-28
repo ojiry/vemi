@@ -123,7 +123,7 @@ func TestNativeSandboxAllowsOnlyCodexVersionRootRead(t *testing.T) {
 
 func TestClassifyCLIStderrIsNarrowAndNeverEchoesOutput(t *testing.T) {
 	message := classifyCLIStderr("gemini", "listen EACCES 0.0.0.0:43129")
-	if !strings.Contains(message, "existing OS sandbox blocks") {
+	if !strings.Contains(message, "Antigravity CLI (agy)") || !strings.Contains(message, "existing OS sandbox blocks") {
 		t.Fatal("known listener denial was not actionable")
 	}
 	secret := "fictional-secret-value"

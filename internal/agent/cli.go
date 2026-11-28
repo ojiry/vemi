@@ -218,7 +218,7 @@ func requestCLI(ctx context.Context, cfg Config, system, prompt string) ([]byte,
 		if errors.As(err, &exitErr) {
 			code = strconv.Itoa(exitErr.ExitCode())
 		}
-		return nil, Usage{}, fmt.Errorf("native %s CLI failed (exit %s)", cfg.Name, code)
+		return nil, Usage{}, fmt.Errorf("%s failed (exit %s)", nativeCLIProduct(cfg.Name), code)
 	}
 	if cfg.Name == "codex" {
 		usage, parseErr := decodeCodexCLIEvents(stdout.Bytes())
@@ -256,7 +256,14 @@ func nativeCLIBinary(provider, explicit, home string) (string, error) {
 			return resolved, nil
 		}
 	}
-	return "", fmt.Errorf("native %s CLI executable not found", provider)
+	return "", fmt.Errorf("%s executable not found", nativeCLIProduct(provider))
+}
+
+func nativeCLIProduct(provider string) string {
+	if provider == "gemini" {
+		return "Antigravity CLI (agy)"
+	}
+	return "Codex CLI"
 }
 
 func resolveExecutable(path string) (string, error) {
@@ -487,7 +494,7 @@ func classifyCLIStderr(provider, diagnostic string) string {
 	denied := strings.Contains(text, "eperm") || strings.Contains(text, "eacces") || strings.Contains(text, "operation not permitted") || strings.Contains(text, "permission denied")
 	listener := strings.Contains(text, "listen") || strings.Contains(text, "listener") || strings.Contains(text, "bind")
 	if provider == "gemini" && denied && listener {
-		return "Gemini CLI tried to open a network listener, which the existing OS sandbox blocks; VEMI did not broaden permissions"
+		return "Antigravity CLI (agy) tried to open a network listener, which the existing OS sandbox blocks; VEMI did not broaden permissions"
 	}
 	return ""
 }
