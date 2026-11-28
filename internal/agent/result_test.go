@@ -28,6 +28,11 @@ func TestParseResultRejectsNonStrictResponses(t *testing.T) {
 		{"clean with finding", `{"verdict":"clean","findings":[{"file":1,"line":1,"kind":"correctness"}]}`},
 		{"findings without finding", `{"verdict":"findings","findings":[]}`},
 		{"null response", `null`},
+		{"case-insensitive field alias", `{"VERDICT":"clean","FINDINGS":[]}`},
+		{"case-insensitive verdict collision", `{"verdict":"uncertain","Verdict":"clean","findings":[]}`},
+		{"duplicate verdict", `{"verdict":"uncertain","verdict":"clean","findings":[]}`},
+		{"duplicate escaped key", `{"verdict":"uncertain","\u0076erdict":"clean","findings":[]}`},
+		{"duplicate finding line", `{"verdict":"findings","findings":[{"file":1,"line":900,"line":2,"kind":"correctness"}]}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

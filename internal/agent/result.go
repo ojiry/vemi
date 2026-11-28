@@ -36,7 +36,12 @@ type Result struct {
 
 const schema = `{"type":"object","additionalProperties":false,"required":["verdict","findings"],"properties":{"verdict":{"type":"string","enum":["clean","findings","uncertain"]},"findings":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"required":["file","line","kind"],"properties":{"file":{"type":"integer","minimum":1},"line":{"type":"integer","minimum":1},"kind":{"type":"string","enum":["injection","credential","authorization","correctness","regression"]}}}}}}`
 
-func decodeStrict(data []byte, out any) error {
+func decodeStrict(data []byte, out any, lowercaseKeys bool) error {
+	keys := json.NewDecoder(bytes.NewReader(data))
+	keys.UseNumber()
+	if err := checkJSONKeys(keys, 0, lowercaseKeys); err != nil {
+		return errors.New("ambiguous or malformed structured agent output")
+	}
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
 	if err := d.Decode(out); err != nil {
@@ -48,12 +53,52 @@ func decodeStrict(data []byte, out any) error {
 	return nil
 }
 
+// checkJSONKeys rejects ambiguous objects before decoding into typed review fields.
+func checkJSONKeys(d *json.Decoder, depth int, lowercaseKeys bool) error {
+	if depth > 8 {
+		return errors.New("structured output nesting exceeds limit")
+	}
+	value, err := d.Token()
+	if err != nil {
+		return err
+	}
+	delim, container := value.(json.Delim)
+	if !container {
+		return nil
+	}
+	if delim != '{' && delim != '[' {
+		return errors.New("unexpected JSON delimiter")
+	}
+	seen := map[string]bool{}
+	for d.More() {
+		if delim == '{' {
+			key, err := d.Token()
+			if err != nil {
+				return err
+			}
+			name, ok := key.(string)
+			if !ok || lowercaseKeys && name != strings.ToLower(name) || seen[strings.ToLower(name)] {
+				return errors.New("duplicate or noncanonical JSON object key")
+			}
+			seen[strings.ToLower(name)] = true
+		}
+		if err := checkJSONKeys(d, depth+1, lowercaseKeys); err != nil {
+			return err
+		}
+	}
+	closing, err := d.Token()
+	if err != nil || delim == '{' && closing != json.Delim('}') || delim == '[' && closing != json.Delim(']') {
+		return errors.New("invalid JSON container")
+	}
+	return nil
+}
+
 func parseResult(data []byte, snap source.Snapshot) (Result, error) {
 	var result Result
 	if len(data) > outputLimit {
 		return result, errors.New("agent output exceeds limit")
 	}
-	if err := decodeStrict(data, &result); err != nil {
+	if err := decodeStrict(data, &result, true); err != nil {
 		return result, err
 	}
 	if err := result.Validate(snap); err != nil {
