@@ -1,30 +1,44 @@
-# Implementation Status
+# Implementation status
 
-## MVP scope
+## Current design
 
-Public, directly assigned PR retrieval; verified merge-base/head snapshots; static read-only review; shared agent interface; strict result validation; displayed dry-run output. No additional orchestration, daemon, UI, or posting features were added.
+VEMI is a standard-library Go application. GitHub retrieval, tree/blob validation, Gitleaks scanning, evidence selection, deduplication, response validation, rendering, and usage reporting are deterministic. The model is used only for semantic reasoning over bounded text. PR code, repository configuration, and hooks are never executed. GitHub access is GET-only; there is no publish, comment, or approval API.
 
-## Implemented
+The default `cli` transport uses the existing native Codex or Gemini agy sign-in. `--model` is required; VEMI does not choose a default, retry, switch providers, or automatically escalate the model. `--agent-bin` selects a CLI executable, and `--auth-home` applies only to Codex. CLI execution is restricted by a macOS deny-by-default profile and a fixed-provider HTTPS proxy. The explicit `--transport api` option uses one direct OpenAI Responses or Gemini Developer API request and requires a provider API key. The CLI path may make internal provider requests.
 
-- Existing GitHub selection, blob integrity/path checks, scanning and result renderer are retained.
-- `--agent codex|claude|agy` selects explicitly, with no silent fallback. Optional configuration `agent` defaults to legacy `claude`.
-- Codex has a separate container image and local Responses API bridge. All head files and changed before files become untrusted evidence; no PR code runs. The host forwards requests only to `api.openai.com/v1/responses`, removes tool definitions, forces `tool_choice=none`, and sets `store=false`.
-- Claude's prior isolated adapter is retained, without claiming local validation.
-- agy is detected locally and its help checked. Its interface deliberately blocks execution until an isolated inference transport can be verified. Plan/sandbox flags alone are insufficient evidence.
-- Dry runs now display the validated verdict/body, rather than just a completion message.
-- Fictional GitHub fixtures exercise the production retrieval/snapshot/validation pipeline. An opt-in real Codex CLI test uses a fake local inference response and no real credentials.
+## Evidence preparation
 
-## Validation
+The evidence builder uses a configurable JSON budget from 2 KiB to 128 KiB, defaulting to 24 KiB. It selects changed hunks with up to eight nearby lines, complete files up to 80 lines, and up to three related Go declarations. Other languages receive basic changed-file context. These rules are deterministic but do not guarantee that all relevant repository context fits.
 
-- Python suite: 15 passing tests when the real-CLI smoke test is enabled (14 offline tests plus one real Codex CLI/local fake-inference protocol test).
-- Node syntax check passed for the Codex bridge.
-- `./scripts/scan-secrets` passed for local refs/reflogs, index, and tracked/unignored files using Gitleaks 8.30.1.
-- Real CLI protocol check used installed Codex 0.171.0, fictional source, local fake inference and a temporary HOME. No real model call or desktop login was used.
+No useful evidence skips inference. Incomplete evidence cannot produce a clean verdict. Go validation checks verdicts, changed-file IDs, head line locations, and finding categories. Prose, malformed, refused, blocked, truncated, or tool-like results are rejected. Provider usage is displayed when available; cost and review quality have not been optimized or benchmarked.
 
-## Environment and remaining checks
+Fixtures live in a nested Go module so `go test ./...` does not compile or execute sample PR code.
 
-The existing repository was clean before work. Codex CLI 0.171.0 and agy 1.5.15 were found outside the ordinary PATH. Gitleaks 8.30.1 is available through the shared workspace guard. Docker and Claude were not found in the checked installation locations.
+## Verification status
 
-A live container build/run, real inference, real GitHub retrieval, fork trials, network-isolation probes, and launchd operation remain unverified. No GitHub posts, approvals, pushes, or credential changes were performed. Do not consider a fake-inference protocol test evidence of model accuracy or production readiness.
+The current Go implementation has standard and race tests, static checks, and history/current-file secret scanning. API transport has mocked HTTP coverage; live API inference has not been run because both `OPENAI_API_KEY` and `GEMINI_API_KEY` are absent. The current Codex CLI completed a live fixture review with `gpt-6-luna`, identifying the seeded regression at `calc.go:5`: 7,758 input and 35 output tokens for 313 evidence bytes. This illustrates CLI overhead, not an accuracy or cost benchmark.
 
-Before operating: install/enable Docker, build a pinned runner image, configure dedicated provider and read-only GitHub credentials outside the repository, keep both publish flags false, and perform an assigned-public-PR dry run using the operations guide. Verify runtime sandbox limits and failure/stop behavior before enabling any pre-existing optional posting feature.
+Gemini agy currently requests a localhost ephemeral-port bind during initialization, which the current profile denies. No bind or inbound permission has been added. Therefore the Gemini native CLI path has not been accepted end to end yet. Keep the scheduled launchd example disabled.
+
+Prepare-only can verify source retrieval, scanning, and evidence without inference or provider sign-in:
+
+```sh
+bin/vemi review --fixture fixtures/regression --prepare-only
+```
+
+Repository checks:
+
+```sh
+go build -o bin/vemi ./cmd/vemi
+go test ./...
+go test -race ./...
+go vet ./...
+./scripts/scan-secrets
+```
+
+## Remaining work
+
+1. Complete the Gemini end-to-end fixture review under an explicitly permitted initialization policy.
+2. If the current Gemini CLI cannot initialize within the existing boundaries, document the limitation and decide on a permitted architecture change before enabling it.
+3. Evaluate evidence budgets and model choices with authorized provider access before making claims about cost or review quality.
+4. Validate against representative pull requests. No result should be published automatically.

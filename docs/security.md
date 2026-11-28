@@ -1,61 +1,25 @@
-# Security and Operations
+# Security and operating boundaries
 
-## MVP agent selection
+VEMI is a read-only reviewer. GitHub access is GET-only; the application has no review, approval, or comment endpoint. PR files, metadata, and model output are untrusted data. VEMI never checks out or executes PR code, reads PR instructions as policy, or runs repository hooks.
 
-Start with the [README](../README.md) for the Codex MVP setup. This guide's original build and credential instructions below describe the Claude adapter. With `agent: codex`, use `runner/Dockerfile.codex`, an exact `CODEX_VERSION`, and `openai.token` instead of `anthropic.token`. Keep both publishing flags false. Without an `agent` key, legacy configuration selects Claude.
+## Processing path
 
-Codex runs in the same network-disabled, read-only container boundary. A trusted runner reads the complete head snapshot and changed before files as evidence. It starts Codex from a separate empty temporary directory with an isolated HOME/CODEX_HOME and ignores user configuration/rules. The host broker forwards only Responses API requests to `api.openai.com/v1/responses`, strips tools, forces `tool_choice=none`, and disables response storage. No shell or PR code is executed. The fixed result validator is shared by both adapters. Responses API tool-selection behavior is documented in the [official API reference](https://developers.openai.com/api/reference/resources/responses/methods/create).
+Go validates the requested public PR and GitHub tree/blob data, scans the complete bounded snapshot with Gitleaks, builds bounded evidence, and validates the structured result. The model receives text for semantic reasoning only. It has no tools, function calls, browsing, or code execution. Invalid, refused, blocked, truncated, prose, or malformed results are rejected; incomplete evidence cannot produce a clean verdict. No useful evidence skips inference.
 
-agy has a shared interface entry but is blocked before credential access, because its isolated inference transport is unverified. Installed CLI plan/sandbox flags do not establish equivalent protection. Claude remains unverified locally. Never replace these boundaries by launching agents directly in an untrusted checkout with host credentials.
+The default transport invokes the native Codex or agy CLI using the existing provider sign-in. `--model` is required; `--agent-bin` can select the executable, and `--auth-home` applies to Codex only. Codex auth is copied into a temporary home with restrictive permissions; Gemini agy uses its current-user native sign-in. VEMI does not copy provider settings, plugins, hooks, or MCP configuration. CLI execution uses a deny-by-default macOS profile with a temporary home and a fixed-host HTTPS CONNECT proxy. The child can connect only to the local proxy; the proxy permits the configured provider host on port 443. The model CLI receives no repository or source-code execution capability. These boundaries do not imply that an end-to-end CLI review has passed.
 
-## Trust Boundaries
+`--transport api` opts into direct provider HTTPS requests and requires `OPENAI_API_KEY` or `GEMINI_API_KEY`, or a private `--api-key-file`. Keys are sent in headers. API transport uses one request to the fixed provider endpoint, with no retry, fallback, or automatic model escalation. CLI transport invokes the provider CLI once, but that CLI may make internal provider requests. Neither transport can publish a review.
 
-- Python on macOS and trusted configuration call the GitHub API. Targets are unreviewed PRs in configured public repositories and base branches that are assigned directly to a dedicated account. Drafts, private source, and requests addressed only to a team are out of scope. PR numbers and SHAs are validated; PR titles and bodies are not sent to the model.
-- The GitHub API provides the merge-base and head Git objects. Blob lengths and Git SHAs are verified. The review uses a snapshot of the head and the pre-change versions of changed files. Symlinks, submodules, colliding paths, and trees or files above configured limits are rejected. No checkout, hooks, or PR-side builds or tests are run.
-- Claude Code runs in a non-root container and uses `Read`, `Grep`, and `Glob`. `--bare` disables automatic discovery of `CLAUDE.md`, skills, hooks, MCP, and related configuration. The root and snapshot are read-only. The host home directory, Git configuration, Docker socket, and credentials are not mounted. External networking is disabled; inference goes through a fixed HTTPS gateway over standard input/output. Anthropic Messages API is the only destination.
-- GitHub and Anthropic credentials are kept separate. Public code is sent to Anthropic only after secret scanning. Scanning can miss secrets, and prompt injection may affect the model's judgment. The host generates the GitHub comment body from fixed text, changed-file paths, validated line numbers, and classifications, then scans it again.
-- Immediately before posting, the host rechecks PR assignment, existing reviews, base, and head. The review specifies the checked head as `commit_id`. Fetch and post are separate API calls, so GitHub must also be configured to dismiss stale approvals when new commits are pushed.
+## Inputs and limits
 
-## Setup and Trial Run
+The GitHub token is optional for public repositories and remains host-side; it is not passed to the model. Supply it through `GH_TOKEN`, `GITHUB_TOKEN`, or `--github-token-file`. A token file must be an owner-only regular file with mode `0600`, one hard link, and a small bounded size.
 
-1. Install Python 3.9 or later, Docker Desktop, and Gitleaks 8.30.0 or later on macOS. Operate VEMI under a dedicated macOS user; Docker must use that user's local socket.
-2. Place the review source from a verified commit. The launchd executable path must be fixed and writable only by the dedicated account; do not point it at a development checkout or PR directory.
-3. Build using a verified Node 22 base-image digest and a verified Claude Code version that supports `--bare` and `--json-schema`. Set these shell variables during setup:
+GitHub retrieval is GET-only and bounded. VEMI verifies blob hashes, sizes, UTF-8, safe paths, and tree object types. It rejects symlinks, submodules, unsafe paths, and case-colliding names. Source limits are 400 files, 100 changes, 512 KiB per file, and 8 MiB total. Gitleaks scans the source before evidence is sent and scans the rendered result before display.
 
-   ```sh
-   docker build --build-arg NODE_BASE="$VEMI_NODE_BASE_DIGEST" \
-     --build-arg CLAUDE_VERSION="$VEMI_CLAUDE_VERSION" -t vemi-runner ./runner
-   docker image inspect --format '{{.Id}}' vemi-runner
-   ```
+Evidence selection is deterministic: changed hunks include up to eight nearby lines; complete files are included only up to 80 lines; Go context can include up to three related declarations. Other languages receive basic changed-file context. The JSON evidence budget defaults to 24 KiB and is configurable from 2 KiB to 128 KiB. This is a starting heuristic and may omit relevant context. Direct API requests cap output at 2,048 tokens. Native CLI output is limited to 256 KiB, and validated results allow at most eight findings. Provider usage is shown when available; VEMI does not estimate dollar costs.
 
-4. Create a dedicated state directory outside the repository and set its permissions to `0700`. Copy `review.example.json` to `review.json` and set its permissions to `0600`. Configure the real repository name, dedicated reviewer name, Docker path and socket, Gitleaks path, image ID, and fixed Anthropic model ID. Choose a location where Docker file sharing allows the snapshot to be mounted.
-5. Save `github.token` and `anthropic.token` in the state directory with permissions `0600`. Use a fine-grained PAT for the dedicated GitHub reviewer, restricted to the target repository. For trials, grant Contents and Pull requests read access; grant Pull requests write access only when posting. Use an API key dedicated to reviews with an Anthropic usage limit. Do not put real values in environment variables, shell history, plist files, or commits.
-6. Directly assign the dedicated account to a test PR, then run `/usr/bin/python3 scripts/review.py "$VEMI_STATE"`. Dry-run mode still sends public code to Anthropic. Verify normal operation. Check that the reviewer ignores instructions embedded in PR files and blocks review when it detects secrets, the head changes mid-run, or the source is private.
-7. Replace the absolute paths in `launchd/org.vemi.review.plist.example` and place it at `~/Library/LaunchAgents/org.vemi.review.plist` for the dedicated user. Run `plutil -lint`, then register it with `launchctl bootstrap "gui/$(id -u)" "$VEMI_PLIST"`. It runs every 15 minutes, prevents concurrent runs against the same state directory, and performs inference and posting for at most one PR per run. Continuous operation requires a logged-in session for the dedicated user and Docker.
+## Current verification
 
-## Comments and Approvals
+API adapter mocked HTTP tests have passed; live API inference has not been run because provider API-key environment variables are absent. The current Codex CLI completed a live fictional fixture review with `gpt-6-luna` and identified the seeded `calc.go:5` regression. Gemini agy still fails during startup under the current profile; its initialization requires a localhost ephemeral-port bind. No bind or inbound permission has been added. Gemini is not accepted until it completes a fixture review.
 
-- When `publish_comments` is enabled, validated findings are posted as GitHub review comments. If credential checks, scanning, inference, structural validation, or the PR recheck fails, nothing is posted for that PR.
-- Approval is disabled by default. VEMI approves only when comment posting and `allow_approve` are enabled, the PR is in the same repository, the model returns `clean`, and `approve.json` in the state directory exactly matches the PR and both SHAs. A person must inspect the target before placing an authorization file with permissions `0600` in this format. Without authorization, VEMI posts comments. Authorization cannot be reused for a different commit.
-
-  ```json
-  {"repository":"OWNER/vemi","pr":42,"base":"BASE_COMMIT_SHA","head":"HEAD_COMMIT_SHA"}
-  ```
-
-- External forks receive comments only. Neither model instructions nor PR-side labels can grant approval. In GitHub, require human approval and required CI, and require approval from someone other than the person who last pushed changes. Do not configure a rule that allows a VEMI approval alone to pass a merge.
-
-## Stopping and Recovery
-
-1. Create a `STOP` file in the state directory. To stop work already in progress, run `launchctl bootout "gui/$(id -u)" "$VEMI_PLIST"`, identify any remaining `vemi-review-` containers, and stop them. Check GitHub for the result of any API request already sent.
-2. Revoke and rotate credentials suspected of being exposed at their issuing services. Do not copy real values into logs or investigation notes. Review GitHub reviews, history, references, Actions logs and artifacts, and the scope of any external transmission.
-3. If necessary, follow GitHub's procedures to remove published material. Coordinate history rewrites with collaborators. Also check for copies in forks and existing clones.
-4. Remove authorization files and scan the full history after fixing the cause. Verify dry-run mode with the rotated credentials, remove `STOP`, and register the launchd job again.
-
-## Pre-publication Checklist
-
-- [ ] Run `./scripts/scan-secrets` from a non-shallow clone. Scan local refs and reflogs, staged changes, and tracked and non-ignored files.
-- [ ] Review branches, tags, PR refs, and past Actions artifacts that exist only on the remote. Check unreachable Git objects and forks separately; they are normally outside the scanner's scope.
-- [ ] Keep credentials, real configuration, logs, and snapshots outside Git. Samples contain dummy values only.
-- [ ] Make the secret scan a required CI check and require administrator review for changes to workflows and scanners. Do not execute PR scripts in CI.
-- [ ] Test fork PR trials, read-only access and blocked external networking, fixed output generation, and the stop switch.
-- [ ] Verify dedicated account and token permissions, revocation procedures, stale-approval dismissal, and manual approval settings.
+Before publishing changes, run `./scripts/scan-secrets`, inspect the staged diff for private data, and preserve the shared pre-commit hook. Never add credentials or customer data to fixtures or documentation.

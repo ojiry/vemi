@@ -1,62 +1,67 @@
 # VEMI
 
-VEMI statically reviews one public GitHub pull request assigned to a configured reviewer. It fetches verified Git blobs without checking out or executing PR code, runs an isolated agent, validates findings, and displays a fixed-format review. **Dry run is the default.**
+VEMI is a Go reviewer for public GitHub pull requests assigned directly to a reviewer. All retrieval, source checks, secret scanning, evidence selection, response validation, rendering, and usage reporting are deterministic Go code. The model is used only for semantic review of bounded text evidence. VEMI never checks out or executes PR source and has no GitHub write API.
 
-## Minimal review
+The default inference transport invokes the selected native provider CLI using its existing sign-in. `--transport api` opts in to direct OpenAI or Gemini HTTP requests instead. The Go module uses only the standard library; Gitleaks is required for secret scanning.
 
-Requirements: Python 3.9+, Docker, Gitleaks 8.30+, a read-only GitHub token, and the chosen inference provider's API key. Existing desktop CLI login credentials are not mounted into containers.
+## Build and checks
 
-1. Follow the private state-directory setup in [Security and Operations](docs/security.md). Keep the directory `0700` and configuration/token files `0600`.
-2. Choose `agent` in `review.json`: `codex` or `claude`. Set the exact model ID and the corresponding runner image digest. Leave `publish_comments` and `allow_approve` false.
-3. Build the matching runner with a verified Node base digest and exact CLI version:
-
-   ```sh
-   docker build -f runner/Dockerfile.codex \
-     --build-arg NODE_BASE="$VEMI_NODE_BASE_DIGEST" \
-     --build-arg CODEX_VERSION=0.171.0 -t vemi-codex ./runner
-   docker image inspect --format '{{.Id}}' vemi-codex
-   ```
-
-   Put the returned `sha256:...` image ID in configuration. For Claude, use `runner/Dockerfile` and `CLAUDE_VERSION` instead.
-4. For Codex, create `openai.token`; for Claude, create `anthropic.token`. Both use a separate `github.token`. Never put real credentials in this repository.
-5. Run:
-
-   ```sh
-   python3 scripts/review.py /ABSOLUTE/PRIVATE/STATE --agent codex
-   ```
-
-The command selects one eligible, directly assigned, open, non-draft public PR and prints the validated verdict and findings. No matching PR is reported explicitly. Invalid data, scanning failures, runtime errors, and uncertain results never produce an automatic clean review. There is no agent fallback. Existing configurations without `agent` retain the Claude adapter.
-
-## Agents and boundaries
-
-| Agent | Implementation | Verification |
-| --- | --- | --- |
-| Codex CLI | Isolated Responses API bridge; all head files and changed before files are supplied as evidence; host removes tools and disables tool selection | CLI help and local fake-inference protocol smoke test; live API/container trial still required |
-| Claude Code | Existing isolated Messages API bridge with Read/Grep/Glob | Adapter retained; CLI not installed locally, live run unverified |
-| agy | Explicit interface entry that fails closed before credentials or GitHub access | Installed CLI help checked; isolation/transport not verified, execution unavailable |
-
-Codex performs a static full-snapshot review, rather than executing shell commands to explore code. The complete head snapshot includes related files. The model receives untrusted evidence only; the working directory contains no PR instructions. Inference is restricted to the selected provider's fixed API endpoint. Credentials, host home, Git configuration, and Docker socket are not exposed to the agent container.
-
-`agy --mode plan --sandbox` exists, but its help does not establish the isolation and credential separation required here. VEMI refuses `--agent agy` until a verified transport is available. It never silently substitutes Codex. Claude support is explicitly unverified on this machine.
-
-The legacy opt-in posting/approval settings remain documented in the operations guide. They are unnecessary for the MVP. Keep both flags false for all trial runs.
-
-## Tests
-
-Offline tests require only Python; they never contact GitHub or an inference service:
+Requirements: Go 1.23 or later and Gitleaks 8.30.0 or later. Native CLI isolation currently requires macOS; direct API transport does not require a provider CLI.
 
 ```sh
-python3 -m unittest discover -s tests -v
+mkdir -p bin
+go build -o bin/vemi ./cmd/vemi
+go test ./...
+go test -race ./...
+go vet ./...
+./scripts/scan-secrets
 ```
 
-The fixture integration test exercises PR selection, production snapshot/blob checks, read-only file permissions, shared adapter dispatch, result validation, and displayed dry-run output. Separate tests reject unsafe Git objects, output prose/locations, and disallowed inference destinations.
+The fictional PR source is in a nested Go module, so repository-wide Go tests do not compile or execute it.
 
-To exercise the **real Codex CLI**, with fictional source, an isolated temporary HOME, and fake local inference (no real credentials or model call):
+## Prepare evidence without inference
 
 ```sh
-VEMI_CODEX_BIN=/ABSOLUTE/PATH/TO/codex \
-VEMI_NODE_BIN=/ABSOLUTE/PATH/TO/node \
-python3 -m unittest discover -s tests -p test_codex_cli.py -v
+bin/vemi review --fixture fixtures/regression --prepare-only
 ```
 
-This checks the CLI/bridge protocol, not model review quality or Docker isolation. Run `./scripts/scan-secrets` with Gitleaks on PATH before committing. See [implementation status](docs/plan.md) for environment limitations and remaining live checks.
+This path needs Gitleaks but no model, provider key, or sign-in. It reports source/context bytes, completeness, and `requests=0`. Set `--context-bytes` from 2 KiB to 128 KiB; the default 24 KiB is a starting heuristic, not an optimal cost or accuracy setting.
+
+## Review through an existing provider sign-in
+
+This is the default transport. Provide an explicit model ID:
+
+```sh
+bin/vemi review --agent codex --model CODEX_MODEL_ID --fixture fixtures/regression
+bin/vemi review --agent gemini --model GEMINI_MODEL_ID --fixture fixtures/regression
+```
+
+Use `--agent-bin` to select the native executable. `--auth-home` overrides the Codex authentication home. Codex sign-in is copied into a temporary home with restrictive permissions; agy uses its current user's native sign-in. No provider API key is required for this transport. Model names are never selected or upgraded automatically.
+
+**Verified fixture:** the current Codex CLI path with `gpt-6-luna` identified the seeded regression at `calc.go:5` (7,758 input and 35 output tokens; 182 source bytes, 313 evidence bytes). CLI instructions contribute substantial overhead beyond the evidence. This single case does not establish review accuracy or an optimal token budget. Gemini agy still fails during initialization under the current restrictions; its required localhost ephemeral-port bind remains denied, and no bind permission has been added.
+
+## Opt in to direct API requests
+
+Direct API transport is explicit and requires a provider key. Use an environment variable or a private API-key file:
+
+```sh
+bin/vemi review --transport api --agent codex --model OPENAI_MODEL_ID \
+  --fixture fixtures/regression --api-key-file /ABSOLUTE/PRIVATE/openai.key
+
+bin/vemi review --transport api --agent gemini --model GEMINI_MODEL_ID \
+  --fixture fixtures/regression --api-key-file /ABSOLUTE/PRIVATE/gemini.key
+```
+
+The environment variables are `OPENAI_API_KEY` and `GEMINI_API_KEY`. A key file must be a current-user-owned regular file with mode `0600` and one link. The OpenAI Responses API and Gemini Developer API keys are sent in HTTP headers, not URLs. The direct API adapters have mocked HTTP tests only; live requests have not been verified because both API-key environment variables are absent.
+
+To review an assigned public PR, replace the fixture path with `--repo OWNER/REPO --reviewer LOGIN --base main --pr 42`; omit `--pr` to search bounded pages. A GitHub token is optional and can be supplied separately through `--github-token-file`, `GH_TOKEN`, or `GITHUB_TOKEN`.
+
+Use `bin/vemi review --help` for all options. The application does not retry or switch transports/providers automatically. With the API transport it makes at most one request; a native CLI transport may make internal provider requests. Provider usage varies and may incur charges.
+
+## Evidence and validation
+
+VEMI validates merge-base/head trees and blobs and scans the full source snapshot with Gitleaks before selecting evidence. It uses changed hunks with up to eight nearby lines, complete files up to 80 lines, and up to three related Go declarations where available. Other languages use basic changed-file context. The 24 KiB default is configurable from 2 KiB to 128 KiB; a budget cannot guarantee all relevant repository context fits.
+
+No useful evidence means VEMI skips inference and returns `uncertain` with zero requests. Incomplete evidence cannot produce a clean result. The model receives no tools, function calls, browsing, or code execution options. Responses require strict verdict, file ID, head line, and category validation; refusals, blocked or truncated responses, prose, and malformed or tool-like output are rejected. GPT-5/6 API models use low reasoning effort; Gemini 3/4 use low thinking level, and Gemini 2.5 uses a 512-token thinking budget. Provider token counts are printed when available; VEMI does not estimate dollar cost.
+
+Go tests, race tests, `go vet`, and secret scanning cover the current implementation. Codex CLI has one successful live fixture review; Gemini CLI has not completed a review. Live direct API requests have not been tested; both provider API-key environment variables are absent.

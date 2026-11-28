@@ -6,12 +6,35 @@
   <string>org.vemi.review</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/usr/bin/python3</string>
-    <string>/ABSOLUTE/TRUSTED/VEMI/scripts/review.py</string>
-    <string>/ABSOLUTE/PRIVATE/VEMI</string>
+    <string>/ABSOLUTE/TRUSTED/VEMI/bin/vemi</string>
+    <string>review</string>
+    <string>--agent</string>
+    <string>codex</string>
+    <string>--transport</string>
+    <string>cli</string>
+    <string>--agent-bin</string>
+    <string>/ABSOLUTE/TRUSTED/PATH/TO/codex</string>
+    <string>--auth-home</string>
+    <string>/ABSOLUTE/DEDICATED/CODEX/AUTH/HOME</string>
+    <string>--model</string>
+    <string>MODEL_ID</string>
+    <string>--repo</string>
+    <string>OWNER/REPO</string>
+    <string>--reviewer</string>
+    <string>DEDICATED_REVIEWER</string>
+    <string>--base</string>
+    <string>main</string>
+    <string>--github-token-file</string>
+    <string>/ABSOLUTE/PRIVATE/github.token</string>
+    <string>--gitleaks</string>
+    <string>/ABSOLUTE/PATH/TO/gitleaks</string>
   </array>
   <key>StartInterval</key>
   <integer>900</integer>
+  <key>RunAtLoad</key>
+  <false/>
+  <key>Disabled</key>
+  <true/>
   <key>ProcessType</key>
   <string>Background</string>
   <key>Umask</key>
