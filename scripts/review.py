@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Poll GitHub, isolate Claude Code, and publish only validated review fields."""
+"""Poll GitHub, isolate review agents, and display validated review fields."""
+import argparse
 import base64
 import fcntl
 import hashlib
@@ -56,6 +57,9 @@ def private_file(root, name, maximum=32768):
 
 def config(root):
     settings = json.loads(private_file(root, "review.json"))
+    require(isinstance(settings, dict), "invalid configuration")
+    agent = settings.pop("agent", "claude")
+    require(agent in ("claude", "codex", "agy"), "unsupported agent")
     patterns = {
         "repository": REPO,
         "reviewer": ACCOUNT,
@@ -74,6 +78,7 @@ def config(root):
         require(type(settings[key]) is bool, "invalid publishing flag")
     require(not settings["allow_approve"] or settings["publish_comments"],
             "approval requires publishing")
+    settings["agent"] = agent
     return settings
 
 
@@ -255,7 +260,52 @@ def anthropic(message, token, model, request_count):
             "body": base64.b64encode(data).decode("ascii")}
 
 
-def review(settings, folder, token):
+def openai(message, token, model, request_count):
+    require(isinstance(message, dict) and set(message) == {"id", "path", "beta", "body"}
+            and type(message["id"]) is int and message["id"] == request_count
+            and request_count <= 64 and message["path"] == "/v1/responses"
+            and message["beta"] == "", "invalid inference request")
+    body = base64.b64decode(message["body"], validate=True)
+    require(len(body) <= LIMIT, "inference request too large")
+    payload = json.loads(body)
+    require(isinstance(payload, dict) and payload.get("model") == model,
+            "invalid inference model")
+    # Tool definitions are never forwarded. Codex is a static snapshot reader in this MVP.
+    payload["tools"] = []
+    payload["tool_choice"] = "none"
+    payload["store"] = False
+    payload["max_output_tokens"] = 32768
+    headers = {"Content-Type": "application/json", "Authorization": "Bearer " + token}
+    status, content_type, data = request("api.openai.com", "POST", "/v1/responses", headers,
+                                        json.dumps(payload).encode())
+    require(status == 200 and content_type.split(";")[0] in
+            ("application/json", "text/event-stream"), "inference API rejected request")
+    # Fail closed if the upstream nevertheless returns a tool request.
+    require(b'function_call' not in data and b'custom_tool_call' not in data,
+            "unexpected inference tool request")
+    return {"id": message["id"], "status": status, "type": content_type,
+            "body": base64.b64encode(data).decode("ascii")}
+
+
+class Agent:
+    """Shared isolated runner interface; credentials stay in the host broker."""
+    def __init__(self, name, credential, broker):
+        self.name, self.credential, self.broker = name, credential, broker
+
+    def review(self, settings, folder, root):
+        require(self.broker is not None,
+                "agy blocked: isolated inference transport is not verified")
+        return review(settings, folder, secret(root, self.credential), self.broker)
+
+
+AGENTS = {
+    "claude": Agent("claude", "anthropic.token", anthropic),
+    "codex": Agent("codex", "openai.token", openai),
+    "agy": Agent("agy", None, None),
+}
+
+
+def review(settings, folder, token, broker=anthropic):
     name = "vemi-review-" + uuid.uuid4().hex
     docker = [settings["docker"], "--host", "unix://" + settings["docker_socket"]]
     require("," not in str(folder), "invalid snapshot mount path")
@@ -282,7 +332,7 @@ def review(settings, folder, token):
                         "runner did not finish cleanly")
                 return message["result"]
             count += 1
-            response = anthropic(message, token, settings["model"], count)
+            response = broker(message, token, settings["model"], count)
             process.stdin.write(json.dumps(response).encode() + b"\n")
             process.stdin.flush()
     finally:
@@ -329,11 +379,15 @@ def grant(root, repository, number, base, head):
             and data == {"repository": repository, "pr": number, "base": base, "head": head})
 
 
-def run(root):
+def run(root, agent=None):
     if os.path.lexists(root / "STOP"):
         print("VEMI stopped")
         return
     settings = config(root)
+    if agent is not None:
+        settings["agent"] = agent
+    adapter = AGENTS[settings["agent"]]
+    require(adapter.broker is not None, "agy blocked: isolated inference transport is not verified")
     api = GitHub(settings["repository"], secret(root, "github.token"))
     require(api.call("/user")["login"].lower() == settings["reviewer"].lower(),
             "GitHub credential identity mismatch")
@@ -362,11 +416,12 @@ def run(root):
                 scan(settings, scratch, target=folder)
                 require(not os.path.lexists(root / "STOP"), "stop requested")
                 require(eligible(api, settings, number) == version, "PR changed during preparation")
-                result = review(settings, folder, secret(root, "anthropic.token"))
+                result = adapter.review(settings, folder, root)
                 verdict, body = render(result, names, lines)
                 scan(settings, scratch, body=body.encode("utf-8"))
                 if not settings["publish_comments"]:
-                    print(f"VEMI dry run completed for PR #{number}")
+                    print(f"VEMI dry run completed for PR #{number} ({adapter.name}, {verdict})")
+                    print(body)
                     return
                 if eligible(api, settings, number) != version:
                     raise Blocked("PR changed during review")
@@ -387,9 +442,13 @@ def run(root):
 
 
 def main():
-    require(len(sys.argv) == 2 and Path(sys.argv[1]).is_absolute(), "provide private state directory")
+    parser = argparse.ArgumentParser(description="Review one assigned public PR; dry run by default.")
+    parser.add_argument("state", type=Path, help="absolute private state directory")
+    parser.add_argument("--agent", choices=tuple(AGENTS), help="explicit adapter override; never falls back")
+    args = parser.parse_args()
+    require(args.state.is_absolute(), "provide absolute private state directory")
     os.umask(0o077)
-    root = Path(sys.argv[1])
+    root = args.state
     info = root.lstat()
     require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
             and not info.st_mode & 0o077, "unsafe private directory")
@@ -400,7 +459,7 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
-        run(root)
+        run(root, args.agent)
 
 
 if __name__ == "__main__":
