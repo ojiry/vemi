@@ -4,7 +4,7 @@ VEMI is a Go reviewer for public GitHub pull requests assigned directly to a rev
 
 The default inference transport invokes the selected native provider CLI using its existing sign-in. `--transport api` opts in to direct OpenAI or Gemini HTTP requests instead. The Go module uses only the standard library; Gitleaks is required for secret scanning.
 
-Google provides both the official Antigravity CLI (`agy`) and the official Gemini CLI (`gemini`). See Google's [Antigravity CLI documentation](https://antigravity.google/docs/getting-started?tab=cli) and [Gemini CLI repository](https://github.com/google-gemini/gemini-cli). VEMI's default Google CLI backend is Antigravity CLI (`agy`); `--gemini-cli` explicitly selects the Node-based Gemini CLI (`gemini`).
+Google's Antigravity CLI (`agy`) is the native Google CLI backend. See Google's [Antigravity CLI documentation](https://antigravity.google/docs/getting-started?tab=cli). VEMI invokes `agy` for Gemini CLI reviews; direct API transport is optional.
 
 ## Build and checks
 
@@ -38,21 +38,11 @@ bin/vemi review --agent codex --model CODEX_MODEL_ID --fixture fixtures/regressi
 bin/vemi review --agent gemini --model GEMINI_MODEL_ID --fixture fixtures/regression
 ```
 
-Use `--agent-bin` to select the native executable. `--auth-home` overrides the authentication home for Codex or the explicitly selected Gemini CLI (`gemini`). Codex sign-in is copied into a temporary home with restrictive permissions; Antigravity CLI (`agy`) uses its current user's native sign-in. No provider API key is required for this transport. Model names are never selected or upgraded automatically.
+Use `--agent-bin` to select the native executable. `--auth-home` overrides the Codex authentication home. Codex sign-in is copied into a temporary home with restrictive permissions; Antigravity CLI (`agy`) uses its current user's native sign-in. No provider API key is required for this transport. Model names are never selected or upgraded automatically.
 
 **Verified fixture:** the current Codex CLI path with `gpt-6-luna` identified the seeded regression at `calc.go:5` (7,758 input and 35 output tokens; 182 source bytes, 313 evidence bytes). CLI instructions contribute substantial overhead beyond the evidence. This single case does not establish review accuracy or an optimal token budget. Antigravity CLI (`agy`) still fails during initialization under the current restrictions; its required localhost ephemeral-port bind remains denied, and no bind permission has been added.
 
-## Gemini CLI (`gemini`) compatibility option
-
-The Antigravity CLI (`agy`) backend initializes a local language server even in headless mode. The current OS boundary denies its listener before authentication. Google's [Gemini CLI migration guide](https://antigravity.google/docs/cli/gcli-migration/) describes moving from the legacy Gemini CLI configuration to Antigravity CLI (`agy`). VEMI retains `--gemini-cli` as a compatibility option for the separate Node-based Gemini CLI (`gemini`), which can reach authentication without adding listener permissions:
-
-```sh
-bin/vemi review --agent gemini --gemini-cli --model GEMINI_MODEL_ID \
-  --agent-bin /ABSOLUTE/PATH/TO/gemini.js --node /ABSOLUTE/PATH/TO/node \
-  --fixture fixtures/regression
-```
-
-If `gemini` and `node` are on PATH, their paths may be omitted. VEMI copies only the private OAuth credentials into a temporary home. It never installs dependencies or switches CLI variants automatically. The installed Gemini CLI (`gemini`) is 0.71.1; its cached OAuth login was rejected by Google with `invalid_grant`. This result concerns Gemini CLI (`gemini`); Antigravity CLI (`agy`) was blocked before authentication. VEMI does not renew the original login or launch an interactive sign-in.
+Antigravity CLI (`agy`) initializes a local language server even in headless mode. The current OS boundary denies its listener before authentication. Gemini review through `agy` remains unverified while initialization is blocked. Direct API transport is an explicit optional path requiring its own provider key.
 
 ## Opt in to direct API requests
 
@@ -78,7 +68,7 @@ VEMI validates merge-base/head trees and blobs and scans the full source snapsho
 
 No useful evidence means VEMI skips inference and returns `uncertain` with zero requests. Incomplete evidence cannot produce a clean result. Direct API requests expose no tools. Native CLIs can still advertise built-in tools; VEMI instructs them not to use tools, rejects tool activity, and enforces the OS boundary. Responses require strict verdict, file ID, head line, and category validation; refusals, blocked or truncated responses, prose, and malformed or tool-like output are rejected. GPT-5/6 API models use low reasoning effort; Gemini 3/4 use low thinking level, and Gemini 2.5 uses a 512-token thinking budget. Provider token counts are printed when available; VEMI does not estimate dollar cost.
 
-Go tests, race tests, `go vet`, and secret scanning cover the current implementation. Codex CLI has one successful live fixture review; Gemini CLI has not completed a review. Live direct API requests have not been tested; both provider API-key environment variables are absent.
+Go tests, race tests, `go vet`, and secret scanning cover the current implementation. Codex CLI has one successful live fixture review. Google CLI and live direct API reviews have not been completed; both provider API-key environment variables are absent.
 
 ## Opt-in live evaluation
 
@@ -89,7 +79,7 @@ VEMI_LIVE_AGENT=codex VEMI_LIVE_MODEL=gpt-6-luna \
   go test ./cmd/vemi -run '^TestLiveReviewEvaluation$' -count=1 -v
 ```
 
-Optional variables are `VEMI_LIVE_BINARY`, `VEMI_LIVE_AUTH_HOME`, and, for Gemini CLI (`gemini`), `VEMI_LIVE_GEMINI_CLI=1` with `VEMI_LIVE_NODE`. Each case invokes the CLI once, sequentially, with a 90-second limit. These tests incur provider usage and never execute fixture source.
+Optional variables are `VEMI_LIVE_BINARY` and `VEMI_LIVE_AUTH_HOME` (the latter applies to Codex CLI). Each case invokes the CLI once, sequentially, with a 90-second limit. These tests incur provider usage and never execute fixture source.
 
 On 2026-11-28, Codex with `gpt-6-luna` passed all three cases:
 

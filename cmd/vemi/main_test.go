@@ -118,20 +118,17 @@ func TestCLITransportIsDefaultAndAPICredentialsAreExplicit(t *testing.T) {
 	}
 }
 
-func TestOfficialGeminiCLIOptionsAreExplicit(t *testing.T) {
-	base := []string{"review", "--agent", "gemini", "--model", "gemini-test", "--fixture", "x"}
-	o, err := parse(append(append([]string{}, base...), "--gemini-cli", "--node", "/trusted/node", "--auth-home", "/private/auth"))
-	if err != nil || !o.geminiCLI || o.node != "/trusted/node" {
-		t.Fatal("explicit Gemini CLI (gemini) rejected")
-	}
-	for _, args := range [][]string{
-		append(append([]string{}, base...), "--node", "/trusted/node"),
-		append(append([]string{}, base...), "--gemini-cli", "--transport", "api"),
-		append(append([]string{}, base...), "--auth-home", "/private/auth"),
-		{"review", "--agent", "codex", "--model", "gpt-test", "--fixture", "x", "--gemini-cli"},
-	} {
-		if _, err := parse(args); err == nil {
-			t.Fatal("incompatible Gemini CLI (gemini) option accepted")
+func TestRemovedNodeGeminiOptionsStayRejected(t *testing.T) {
+	for _, option := range []string{"--gemini-cli", "--node"} {
+		args := []string{"review", "--agent", "gemini", "--model", "gemini-test", "--fixture", "x", option}
+		if option == "--node" {
+			args = append(args, "/trusted/node")
 		}
+		if _, err := parse(args); err == nil {
+			t.Fatalf("removed Node Gemini option %s accepted", option)
+		}
+	}
+	if _, err := parse([]string{"review", "--agent", "gemini", "--model", "gemini-test", "--fixture", "x", "--auth-home", "/private/auth"}); err == nil {
+		t.Fatal("Gemini auth home override accepted")
 	}
 }

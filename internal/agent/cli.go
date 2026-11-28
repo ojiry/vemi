@@ -85,9 +85,6 @@ func requestCLI(ctx context.Context, cfg Config, system, prompt string) ([]byte,
 	if err := ctx.Err(); err != nil {
 		return nil, Usage{}, errors.New("CLI review canceled")
 	}
-	if cfg.GeminiCLI {
-		return requestOfficialGeminiCLI(ctx, cfg, system, prompt)
-	}
 	home := cfg.AuthHome
 	if home == "" {
 		var err error

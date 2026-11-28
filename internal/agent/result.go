@@ -36,10 +36,10 @@ type Result struct {
 
 const schema = `{"type":"object","additionalProperties":false,"required":["verdict","findings"],"properties":{"verdict":{"type":"string","enum":["clean","findings","uncertain"]},"findings":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"required":["file","line","kind"],"properties":{"file":{"type":"integer","minimum":1},"line":{"type":"integer","minimum":1},"kind":{"type":"string","enum":["injection","credential","authorization","correctness","regression"]}}}}}}`
 
-func decodeStrict(data []byte, out any, lowercaseKeys bool) error {
+func decodeStrict(data []byte, out any) error {
 	keys := json.NewDecoder(bytes.NewReader(data))
 	keys.UseNumber()
-	if err := checkJSONKeys(keys, 0, lowercaseKeys); err != nil {
+	if err := checkJSONKeys(keys, 0); err != nil {
 		return errors.New("ambiguous or malformed structured agent output")
 	}
 	d := json.NewDecoder(bytes.NewReader(data))
@@ -54,7 +54,7 @@ func decodeStrict(data []byte, out any, lowercaseKeys bool) error {
 }
 
 // checkJSONKeys rejects ambiguous objects before decoding into typed review fields.
-func checkJSONKeys(d *json.Decoder, depth int, lowercaseKeys bool) error {
+func checkJSONKeys(d *json.Decoder, depth int) error {
 	if depth > 8 {
 		return errors.New("structured output nesting exceeds limit")
 	}
@@ -77,12 +77,12 @@ func checkJSONKeys(d *json.Decoder, depth int, lowercaseKeys bool) error {
 				return err
 			}
 			name, ok := key.(string)
-			if !ok || lowercaseKeys && name != strings.ToLower(name) || seen[strings.ToLower(name)] {
+			if !ok || name != strings.ToLower(name) || seen[strings.ToLower(name)] {
 				return errors.New("duplicate or noncanonical JSON object key")
 			}
 			seen[strings.ToLower(name)] = true
 		}
-		if err := checkJSONKeys(d, depth+1, lowercaseKeys); err != nil {
+		if err := checkJSONKeys(d, depth+1); err != nil {
 			return err
 		}
 	}
@@ -98,7 +98,7 @@ func parseResult(data []byte, snap source.Snapshot) (Result, error) {
 	if len(data) > outputLimit {
 		return result, errors.New("agent output exceeds limit")
 	}
-	if err := decodeStrict(data, &result, true); err != nil {
+	if err := decodeStrict(data, &result); err != nil {
 		return result, err
 	}
 	if err := result.Validate(snap); err != nil {

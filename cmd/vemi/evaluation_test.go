@@ -45,7 +45,7 @@ func TestLiveReviewEvaluation(t *testing.T) {
 			}
 			o := options{
 				agent: agentName, model: model, transport: "cli", fixture: fixturePath,
-				geminiCLI: os.Getenv("VEMI_LIVE_GEMINI_CLI") == "1", node: os.Getenv("VEMI_LIVE_NODE"), authHome: os.Getenv("VEMI_LIVE_AUTH_HOME"),
+				authHome: os.Getenv("VEMI_LIVE_AUTH_HOME"),
 				contextBytes: agent.DefaultContextBytes, timeout: 90 * time.Second,
 			}
 			if binary := os.Getenv("VEMI_LIVE_BINARY"); binary != "" {

@@ -23,8 +23,6 @@ const instructions = "Review the supplied changes for introduced, actionable def
 type Config struct {
 	Name, Model, APIKey         string
 	Transport, Binary, AuthHome string
-	Node                        string
-	GeminiCLI                   bool
 	HTTPClient                  *http.Client
 	ContextBytes                int
 	onRequest                   func()
@@ -67,9 +65,6 @@ func Run(ctx context.Context, cfg Config, snap source.Snapshot) (Report, error) 
 	}
 	if cfg.Transport != "api" && cfg.Transport != "cli" {
 		return report, errors.New("unsupported inference transport")
-	}
-	if cfg.GeminiCLI && (cfg.Name != "gemini" || cfg.Transport != "cli") || cfg.Node != "" && !cfg.GeminiCLI {
-		return report, errors.New("Gemini CLI (gemini) options require Gemini CLI transport")
 	}
 	packet, err := Prepare(snap, cfg.ContextBytes)
 	if err != nil {
