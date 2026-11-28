@@ -1,5 +1,13 @@
 # Security and Operations
 
+## MVP agent selection
+
+Start with the [README](../README.md) for the Codex MVP setup. This guide's original build and credential instructions below describe the Claude adapter. With `agent: codex`, use `runner/Dockerfile.codex`, an exact `CODEX_VERSION`, and `openai.token` instead of `anthropic.token`. Keep both publishing flags false. Without an `agent` key, legacy configuration selects Claude.
+
+Codex runs in the same network-disabled, read-only container boundary. A trusted runner reads the complete head snapshot and changed before files as evidence. It starts Codex from a separate empty temporary directory with an isolated HOME/CODEX_HOME and ignores user configuration/rules. The host broker forwards only Responses API requests to `api.openai.com/v1/responses`, strips tools, forces `tool_choice=none`, and disables response storage. No shell or PR code is executed. The fixed result validator is shared by both adapters. Responses API tool-selection behavior is documented in the [official API reference](https://developers.openai.com/api/reference/resources/responses/methods/create).
+
+agy has a shared interface entry but is blocked before credential access, because its isolated inference transport is unverified. Installed CLI plan/sandbox flags do not establish equivalent protection. Claude remains unverified locally. Never replace these boundaries by launching agents directly in an untrusted checkout with host credentials.
+
 ## Trust Boundaries
 
 - Python on macOS and trusted configuration call the GitHub API. Targets are unreviewed PRs in configured public repositories and base branches that are assigned directly to a dedicated account. Drafts, private source, and requests addressed only to a team are out of scope. PR numbers and SHAs are validated; PR titles and bodies are not sent to the model.

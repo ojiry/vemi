@@ -1,4 +1,5 @@
 {
+  "agent": "codex",
   "repository": "OWNER/vemi",
   "reviewer": "review-bot",
   "base_branch": "main",
