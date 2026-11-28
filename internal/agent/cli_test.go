@@ -25,11 +25,32 @@ func TestDecodeCodexCLIEventsUsageAndRejectsTools(t *testing.T) {
 		t.Fatalf("unexpected usage: %+v", usage)
 	}
 	tool := `{"type":"item.completed","item":{"type":"command_execution"}}` + "\n" + `{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`
-	if _, err := decodeCodexCLIEvents([]byte(tool)); err == nil {
-		t.Fatal("Codex tool event accepted")
+	usage, err = decodeCodexCLIEvents([]byte(tool))
+	if err == nil || usage.InputTokens != 1 || usage.OutputTokens != 1 || usage.TotalTokens != 2 {
+		t.Fatalf("tool event rejection did not retain later usage: usage=%+v err=%v", usage, err)
+	}
+	if strings.Contains(err.Error(), "command_execution") {
+		t.Fatal("tool event details were exposed in the error")
 	}
 	if _, err := decodeCodexCLIEvents([]byte(`{"type":"turn.completed","usage":{}}`)); err == nil {
 		t.Fatal("incomplete Codex event stream accepted")
+	}
+}
+
+func TestDecodeCodexCLIEventsRejectsInvalidOrMultipleUsage(t *testing.T) {
+	for _, usage := range []string{
+		`{"input_tokens":null,"output_tokens":2,"total_tokens":2}`,
+		`{"input_tokens":-1,"output_tokens":2,"total_tokens":1}`,
+		`{"input_tokens":1,"output_tokens":2,"total_tokens":3,"output_tokens_details":{"reasoning_tokens":-1}}`,
+	} {
+		stream := `{"type":"turn.completed","usage":` + usage + `}`
+		if _, err := decodeCodexCLIEvents([]byte(stream)); err == nil {
+			t.Fatalf("invalid usage accepted: %s", usage)
+		}
+	}
+	validCompletion := `{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`
+	if _, err := decodeCodexCLIEvents([]byte(validCompletion + "\n" + validCompletion)); err == nil {
+		t.Fatal("multiple completed turns accepted")
 	}
 }
 

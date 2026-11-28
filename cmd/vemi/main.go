@@ -20,6 +20,8 @@ import (
 )
 
 type options struct {
+	geminiCLI                                                                  bool
+	node                                                                       string
 	prepareOnly                                                                bool
 	transport, agentBin, authHome                                              string
 	contextBytes                                                               int
@@ -32,7 +34,7 @@ type options struct {
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "VEMI performs a read-only static review of an assigned pull request or local fixture.")
 	fmt.Fprintln(w, "\nUsage:\n  vemi review --fixture DIR --prepare-only\n  vemi review --agent codex|gemini --model MODEL --fixture DIR\n  vemi review --agent codex|gemini --model MODEL --repo OWNER/REPO --reviewer NAME [--base BRANCH] [--pr NUMBER]")
-	fmt.Fprintln(w, "\nOptions:\n  --model NAME          explicit model id (required for review)\n  --transport cli|api   inference transport (default: cli)\n  --agent-bin PATH      native CLI executable override\n  --auth-home DIR       Codex authentication home override\n  --context-bytes N     evidence JSON budget (default: 24576)\n  --prepare-only        prepare context without inference or credentials\n  --api-key-file PATH   private provider API key file (or provider environment)\n  --github-token-file PATH  private GitHub token file (optional for public repositories)\n  --timeout DURATION    review time limit (default: 3m)\n  --gitleaks PATH       secret scanner executable")
+	fmt.Fprintln(w, "\nOptions:\n  --model NAME          explicit model id (required for review)\n  --transport cli|api   inference transport (default: cli)\n  --agent-bin PATH      native CLI executable override\n  --gemini-cli          use official Gemini CLI instead of agy\n  --node PATH           Node executable for --gemini-cli\n  --auth-home DIR       Codex or official Gemini authentication home\n  --context-bytes N     evidence JSON budget (default: 24576)\n  --prepare-only        prepare context without inference or credentials\n  --api-key-file PATH   private provider API key file (or provider environment)\n  --github-token-file PATH  private GitHub token file (optional for public repositories)\n  --timeout DURATION    review time limit (default: 3m)\n  --gitleaks PATH       secret scanner executable")
 }
 
 func parse(args []string) (options, error) {
@@ -59,6 +61,8 @@ func parseTo(args []string, helpOut io.Writer) (options, error) {
 	fs.StringVar(&o.model, "model", "", "agent model")
 	fs.StringVar(&o.transport, "transport", "cli", "inference transport")
 	fs.StringVar(&o.agentBin, "agent-bin", "", "native CLI executable")
+	fs.BoolVar(&o.geminiCLI, "gemini-cli", false, "use the official Gemini CLI instead of agy")
+	fs.StringVar(&o.node, "node", "", "Node executable for the official Gemini CLI")
 	fs.StringVar(&o.authHome, "auth-home", "", "Codex authentication home")
 	fs.IntVar(&o.contextBytes, "context-bytes", agent.DefaultContextBytes, "evidence byte budget")
 	fs.BoolVar(&o.prepareOnly, "prepare-only", false, "prepare context without inference")
@@ -87,8 +91,14 @@ func parseTo(args []string, helpOut io.Writer) (options, error) {
 	if o.transport == "api" && (o.agentBin != "" || o.authHome != "") {
 		return o, errors.New("CLI options require --transport cli")
 	}
-	if o.authHome != "" && o.agent != "codex" {
-		return o, errors.New("authentication home override requires the Codex CLI")
+	if o.geminiCLI && (o.agent != "gemini" || o.transport != "cli") {
+		return o, errors.New("--gemini-cli requires --agent gemini and --transport cli")
+	}
+	if o.node != "" && !o.geminiCLI {
+		return o, errors.New("--node requires --gemini-cli")
+	}
+	if o.authHome != "" && o.agent != "codex" && !o.geminiCLI {
+		return o, errors.New("authentication home override requires Codex or the official Gemini CLI")
 	}
 	if !o.prepareOnly && o.model == "" {
 		return o, errors.New("provide --model for inference")
@@ -225,7 +235,7 @@ func run(ctx context.Context, o options, out io.Writer) error {
 			return err
 		}
 	}
-	cfg := agent.Config{Transport: o.transport, Binary: o.agentBin, AuthHome: o.authHome, Name: o.agent, Model: o.model, APIKey: key, ContextBytes: o.contextBytes}
+	cfg := agent.Config{Transport: o.transport, Binary: o.agentBin, AuthHome: o.authHome, GeminiCLI: o.geminiCLI, Node: o.node, Name: o.agent, Model: o.model, APIKey: key, ContextBytes: o.contextBytes}
 	report, err := agent.Run(ctx, cfg, snap)
 	if err != nil {
 		if report.Requests > 0 {

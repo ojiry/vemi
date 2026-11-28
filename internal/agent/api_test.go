@@ -78,3 +78,11 @@ func TestRunRejectsFindingOutsideSuppliedHunks(t *testing.T) {
 		t.Fatal("unsupported finding accepted")
 	}
 }
+
+func TestRunDoesNotCountCLIWhenExecutableIsUnavailable(t *testing.T) {
+	cfg := Config{Name: "codex", Model: "gpt-test", Transport: "cli", Binary: t.TempDir() + "/missing-cli", AuthHome: t.TempDir()}
+	report, err := Run(context.Background(), cfg, resultSnapshot())
+	if err == nil || report.Requests != 0 || report.Usage.TotalTokens != 0 {
+		t.Fatal("unavailable CLI was counted as an inference invocation")
+	}
+}

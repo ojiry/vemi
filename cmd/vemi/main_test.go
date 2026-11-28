@@ -117,3 +117,21 @@ func TestCLITransportIsDefaultAndAPICredentialsAreExplicit(t *testing.T) {
 		t.Fatal("API accepted a CLI executable option")
 	}
 }
+
+func TestOfficialGeminiCLIOptionsAreExplicit(t *testing.T) {
+	base := []string{"review", "--agent", "gemini", "--model", "gemini-test", "--fixture", "x"}
+	o, err := parse(append(append([]string{}, base...), "--gemini-cli", "--node", "/trusted/node", "--auth-home", "/private/auth"))
+	if err != nil || !o.geminiCLI || o.node != "/trusted/node" {
+		t.Fatal("explicit official Gemini CLI rejected")
+	}
+	for _, args := range [][]string{
+		append(append([]string{}, base...), "--node", "/trusted/node"),
+		append(append([]string{}, base...), "--gemini-cli", "--transport", "api"),
+		append(append([]string{}, base...), "--auth-home", "/private/auth"),
+		{"review", "--agent", "codex", "--model", "gpt-test", "--fixture", "x", "--gemini-cli"},
+	} {
+		if _, err := parse(args); err == nil {
+			t.Fatal("incompatible official Gemini CLI option accepted")
+		}
+	}
+}

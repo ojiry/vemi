@@ -85,6 +85,9 @@ func requestCLI(ctx context.Context, cfg Config, system, prompt string) ([]byte,
 	if err := ctx.Err(); err != nil {
 		return nil, Usage{}, errors.New("CLI review canceled")
 	}
+	if cfg.GeminiCLI {
+		return requestOfficialGeminiCLI(ctx, cfg, system, prompt)
+	}
 	home := cfg.AuthHome
 	if home == "" {
 		var err error
@@ -133,7 +136,7 @@ func requestCLI(ctx context.Context, cfg Config, system, prompt string) ([]byte,
 		if err = os.WriteFile(instructionsPath, []byte(system), 0600); err != nil {
 			return nil, Usage{}, errors.New("cannot prepare CLI instructions")
 		}
-		args = []string{"exec", "--ignore-user-config", "--ignore-rules", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "-c", "project_root_markers=[]", "-c", "features.shell_tool=false", "-c", "features.apply_patch_freeform=false", "-c", "web_search=\"disabled\"", "-c", "model_reasoning_effort=\"low\"", "-c", "model_instructions_file=" + strconv.Quote(instructionsPath), "--output-schema", schemaPath, "--output-last-message", resultPath, "--json", "--model", cfg.Model, "-"}
+		args = []string{"exec", "--ignore-user-config", "--ignore-rules", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "-c", "project_root_markers=[]", "-c", "features.shell_tool=false", "-c", "features.apply_patch_freeform=false", "-c", "features.apps=false", "-c", "features.plugins=false", "-c", "features.remote_plugin=false", "-c", "features.hooks=false", "-c", "web_search=\"disabled\"", "-c", "model_reasoning_effort=\"low\"", "-c", "model_instructions_file=" + strconv.Quote(instructionsPath), "--output-schema", schemaPath, "--output-last-message", resultPath, "--json", "--model", cfg.Model, "-"}
 	} else {
 		settings := map[string]any{"toolPermission": "strict", "agentMode": "plan", "allowNonWorkspaceAccess": false, "disableSlashCommands": true, "permissions": map[string]any{"deny": []string{"command(*)", "read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "mcp(*)"}}, "historySize": 0}
 		data, _ := json.Marshal(settings)
@@ -194,6 +197,9 @@ func requestCLI(ctx context.Context, cfg Config, system, prompt string) ([]byte,
 	if err = cmd.Start(); err != nil {
 		return nil, Usage{}, errors.New("native CLI could not start inside the OS sandbox")
 	}
+	if cfg.onRequest != nil {
+		cfg.onRequest()
+	}
 	pid := cmd.Process.Pid
 	err = cmd.Wait()
 	_ = syscall.Kill(-pid, syscall.SIGKILL)
@@ -217,7 +223,7 @@ func requestCLI(ctx context.Context, cfg Config, system, prompt string) ([]byte,
 	if cfg.Name == "codex" {
 		usage, parseErr := decodeCodexCLIEvents(stdout.Bytes())
 		if parseErr != nil {
-			return nil, Usage{}, parseErr
+			return nil, usage, parseErr
 		}
 		output, readErr := readCLIResult(resultPath)
 		if readErr != nil {
@@ -381,6 +387,7 @@ func decodeCodexCLIEvents(data []byte) (Usage, error) {
 	scanner.Buffer(make([]byte, 4096), cliOutputLimit)
 	var usage Usage
 	completed := 0
+	var rejection error
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		if len(bytes.TrimSpace(line)) == 0 {
@@ -394,61 +401,83 @@ func decodeCodexCLIEvents(data []byte) (Usage, error) {
 			} `json:"item"`
 		}
 		if json.Unmarshal(line, &event) != nil {
-			return Usage{}, errors.New("invalid Codex CLI event")
+			return usage, errors.New("invalid Codex CLI event")
 		}
 		switch event.Type {
 		case "thread.started", "turn.started", "item.started", "item.updated", "item.completed", "turn.completed":
 		default:
-			return Usage{}, errors.New("Codex CLI emitted an unsupported event")
+			if rejection == nil {
+				rejection = errors.New("Codex CLI emitted an unsupported event")
+			}
 		}
 		if event.Type == "turn.failed" || event.Type == "error" {
-			return Usage{}, errors.New("Codex CLI turn failed")
+			if rejection == nil {
+				rejection = errors.New("Codex CLI turn failed")
+			}
 		}
 		if strings.HasPrefix(event.Type, "item.") && event.Item.Type != "" && event.Item.Type != "reasoning" && event.Item.Type != "agent_message" && event.Item.Type != "assistant_message" {
-			return Usage{}, errors.New("Codex CLI attempted a tool or unsupported action")
+			if rejection == nil {
+				rejection = errors.New("Codex CLI attempted a tool or unsupported action")
+			}
 		}
 		if strings.Contains(event.Type, "tool") || strings.Contains(event.Type, "agent") && event.Type != "agent_message" {
-			return Usage{}, errors.New("Codex CLI attempted a tool or subagent")
+			if rejection == nil {
+				rejection = errors.New("Codex CLI attempted a tool or subagent")
+			}
 		}
 		if event.Type == "turn.completed" {
 			completed++
+			if completed != 1 {
+				return Usage{}, errors.New("Codex CLI did not complete exactly one turn")
+			}
 			var u struct {
-				Input        int `json:"input_tokens"`
-				Output       int `json:"output_tokens"`
-				Total        int `json:"total_tokens"`
-				Cached       int `json:"cached_input_tokens"`
-				Reasoning    int `json:"reasoning_tokens"`
+				Input        *int `json:"input_tokens"`
+				Output       *int `json:"output_tokens"`
+				Total        *int `json:"total_tokens"`
+				Cached       *int `json:"cached_input_tokens"`
+				Reasoning    *int `json:"reasoning_tokens"`
 				InputDetails struct {
-					Cached int `json:"cached_tokens"`
+					Cached *int `json:"cached_tokens"`
 				} `json:"input_tokens_details"`
 				OutputDetails struct {
-					Reasoning int `json:"reasoning_tokens"`
+					Reasoning *int `json:"reasoning_tokens"`
 				} `json:"output_tokens_details"`
 			}
-			var required map[string]json.RawMessage
-			if len(event.Usage) == 0 || json.Unmarshal(event.Usage, &u) != nil || json.Unmarshal(event.Usage, &required) != nil || len(required["input_tokens"]) == 0 || len(required["output_tokens"]) == 0 {
+			if len(event.Usage) == 0 || json.Unmarshal(event.Usage, &u) != nil || u.Input == nil || u.Output == nil {
 				return Usage{}, errors.New("Codex CLI returned invalid usage")
 			}
-			usage = Usage{InputTokens: u.Input, OutputTokens: u.Output, TotalTokens: u.Total, CachedInputTokens: u.Cached, ReasoningTokens: u.Reasoning}
-			if usage.CachedInputTokens == 0 {
-				usage.CachedInputTokens = u.InputDetails.Cached
+			usage = Usage{InputTokens: *u.Input, OutputTokens: *u.Output}
+			if u.Total != nil {
+				usage.TotalTokens = *u.Total
 			}
-			if usage.ReasoningTokens == 0 {
-				usage.ReasoningTokens = u.OutputDetails.Reasoning
+			if u.Cached != nil {
+				usage.CachedInputTokens = *u.Cached
+			}
+			if usage.CachedInputTokens == 0 && u.InputDetails.Cached != nil {
+				usage.CachedInputTokens = *u.InputDetails.Cached
+			}
+			if u.Reasoning != nil {
+				usage.ReasoningTokens = *u.Reasoning
+			}
+			if usage.ReasoningTokens == 0 && u.OutputDetails.Reasoning != nil {
+				usage.ReasoningTokens = *u.OutputDetails.Reasoning
 			}
 			if usage.TotalTokens == 0 {
 				usage.TotalTokens = usage.InputTokens + usage.OutputTokens
 			}
+			if err := validateCLIUsage(usage); err != nil {
+				return Usage{}, err
+			}
 		}
 	}
 	if scanner.Err() != nil {
-		return Usage{}, errors.New("Codex CLI event stream exceeds limit")
+		return usage, errors.New("Codex CLI event stream exceeds limit")
 	}
 	if completed != 1 {
 		return Usage{}, errors.New("Codex CLI did not complete exactly one turn")
 	}
-	if err := validateCLIUsage(usage); err != nil {
-		return Usage{}, err
+	if rejection != nil {
+		return usage, rejection
 	}
 	return usage, nil
 }
