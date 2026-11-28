@@ -91,7 +91,7 @@ func TestDecodeAGYStreamRejectsPolicyMismatchToolsAndSubagents(t *testing.T) {
 }
 
 func TestNativeSandboxProfileIsDenyByDefaultAndLocalProxyOnly(t *testing.T) {
-	profile, err := nativeSandboxProfile("/tmp/vemi-work", "/opt/homebrew/bin/agy", "127.0.0.1:43210", "gemini")
+	profile, err := nativeSandboxProfile("/tmp/vemi-work", "/opt/homebrew/bin/agy", "127.0.0.1:43210", "gemini", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestNativeSandboxProfileIsDenyByDefaultAndLocalProxyOnly(t *testing.T) {
 
 func TestNativeSandboxAllowsOnlyCodexVersionRootRead(t *testing.T) {
 	binary := "/opt/homebrew/Caskroom/codex/0.171.0/bin/codex"
-	profile, err := nativeSandboxProfile("/tmp/vemi-work", binary, "127.0.0.1:43210", "codex")
+	profile, err := nativeSandboxProfile("/tmp/vemi-work", binary, "127.0.0.1:43210", "codex", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,5 +169,33 @@ func TestNativeProxyRejectsUnauthorizedAndForbiddenRequestsWithoutDial(t *testin
 				t.Fatal("proxy response exposed its authentication token")
 			}
 		})
+	}
+}
+
+func TestAGYBindOptInDoesNotPermitInboundOrOtherOutbound(t *testing.T) {
+	profile, err := nativeSandboxProfile("/tmp/vemi-work", "/trusted/agy", "127.0.0.1:43210", "gemini", true)
+	if err != nil || !strings.Contains(profile, "(allow network-bind)") {
+		t.Fatal("explicit agy bind permission missing")
+	}
+	for _, denied := range []string{"network-inbound", "remote udp", `remote tcp "*:`, "system-socket"} {
+		if strings.Contains(profile, denied) {
+			t.Fatal("bind opt-in expanded an unrelated network permission")
+		}
+	}
+	if !strings.Contains(profile, `(remote tcp "localhost:43210")`) {
+		t.Fatal("fixed proxy restriction missing")
+	}
+	if _, err := nativeSandboxProfile("/tmp/vemi-work", "/trusted/codex", "127.0.0.1:43210", "codex", true); err == nil {
+		t.Fatal("Codex accepted agy bind opt-in")
+	}
+}
+
+func TestAGYDiagnosticDistinguishesListenFromBindDenial(t *testing.T) {
+	message := classifyCLIStderr("gemini", "Failed to start: listen tcp 127.0.0.1:0: listen: operation not permitted")
+	if !strings.Contains(message, "socket allocation only") || !strings.Contains(message, "inbound connections remain denied") {
+		t.Fatal("listen denial was mistaken for bind denial")
+	}
+	if strings.Contains(message, "127.0.0.1") {
+		t.Fatal("raw provider diagnostics were echoed")
 	}
 }

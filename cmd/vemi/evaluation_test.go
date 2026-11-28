@@ -25,6 +25,11 @@ func TestLiveReviewEvaluation(t *testing.T) {
 		t.Fatalf("VEMI_LIVE_AGENT must be codex or gemini")
 	}
 
+	allowAGYBind := os.Getenv("VEMI_LIVE_ALLOW_AGY_BIND") == "1"
+	if allowAGYBind && agentName != "gemini" {
+		t.Fatal("VEMI_LIVE_ALLOW_AGY_BIND=1 requires VEMI_LIVE_AGENT=gemini")
+	}
+
 	fixtures := []struct {
 		name        string
 		verdict     string
@@ -45,7 +50,7 @@ func TestLiveReviewEvaluation(t *testing.T) {
 			}
 			o := options{
 				agent: agentName, model: model, transport: "cli", fixture: fixturePath,
-				authHome: os.Getenv("VEMI_LIVE_AUTH_HOME"),
+				authHome: os.Getenv("VEMI_LIVE_AUTH_HOME"), allowAGYBind: allowAGYBind,
 				contextBytes: agent.DefaultContextBytes, timeout: 90 * time.Second,
 			}
 			if binary := os.Getenv("VEMI_LIVE_BINARY"); binary != "" {

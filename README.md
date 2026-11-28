@@ -40,9 +40,9 @@ bin/vemi review --agent gemini --model GEMINI_MODEL_ID --fixture fixtures/regres
 
 Use `--agent-bin` to select the native executable. `--auth-home` overrides the Codex authentication home. Codex sign-in is copied into a temporary home with restrictive permissions; Antigravity CLI (`agy`) uses its current user's native sign-in. No provider API key is required for this transport. Model names are never selected or upgraded automatically.
 
-**Verified fixture:** the current Codex CLI path with `gpt-6-luna` identified the seeded regression at `calc.go:5` (7,758 input and 35 output tokens; 182 source bytes, 313 evidence bytes). CLI instructions contribute substantial overhead beyond the evidence. This single case does not establish review accuracy or an optimal token budget. Antigravity CLI (`agy`) still fails during initialization under the current restrictions; its required localhost ephemeral-port bind remains denied, and no bind permission has been added.
+**Verified fixture:** the current Codex CLI path with `gpt-6-luna` identified the seeded regression at `calc.go:5` (7,758 input and 35 output tokens; 182 source bytes, 313 evidence bytes). CLI instructions contribute substantial overhead beyond the evidence. This single case does not establish review accuracy or an optimal token budget. Gemini live review through Antigravity CLI (`agy`) has not yet been verified.
 
-Antigravity CLI (`agy`) initializes a local language server even in headless mode. The current OS boundary denies its listener before authentication. Gemini review through `agy` remains unverified while initialization is blocked. Direct API transport is an explicit optional path requiring its own provider key.
+Antigravity CLI (`agy`) initializes a local language server even in headless mode. By default, socket binding is denied. `--allow-agy-bind` explicitly permits socket allocation only; macOS cannot limit that permission to one port or address. In the live initialization check, binding succeeded but `listen` was still denied by the inbound policy. This flag alone does not enable the server or complete a Gemini review. Inbound connections remain denied, and the fixed-provider proxy remains the only outbound route.
 
 ## Opt in to direct API requests
 
@@ -79,7 +79,7 @@ VEMI_LIVE_AGENT=codex VEMI_LIVE_MODEL=gpt-6-luna \
   go test ./cmd/vemi -run '^TestLiveReviewEvaluation$' -count=1 -v
 ```
 
-Optional variables are `VEMI_LIVE_BINARY` and `VEMI_LIVE_AUTH_HOME` (the latter applies to Codex CLI). Each case invokes the CLI once, sequentially, with a 90-second limit. These tests incur provider usage and never execute fixture source.
+Optional variables are `VEMI_LIVE_BINARY` and `VEMI_LIVE_AUTH_HOME` (the latter applies to Codex CLI). For Gemini only, set `VEMI_LIVE_ALLOW_AGY_BIND=1` to opt into the same broad macOS local-bind permission as `--allow-agy-bind`; it is off by default. Each case invokes the CLI once, sequentially, with a 90-second limit. These tests incur provider usage and never execute fixture source.
 
 On 2026-11-28, Codex with `gpt-6-luna` passed all three cases:
 

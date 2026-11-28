@@ -156,7 +156,7 @@ func requestCLI(ctx context.Context, cfg Config, system, prompt string) ([]byte,
 	}
 	defer closeProxy()
 	env = append(env, "HTTPS_PROXY="+proxyURL, "https_proxy="+proxyURL, "HTTP_PROXY="+proxyURL, "http_proxy="+proxyURL)
-	profile, err := nativeSandboxProfile(work, binary, proxyAddress, cfg.Name)
+	profile, err := nativeSandboxProfile(work, binary, proxyAddress, cfg.Name, cfg.AllowAGYBind)
 	if err != nil {
 		return nil, Usage{}, err
 	}
@@ -304,13 +304,16 @@ func stageCodexAuth(from, to string) error {
 	return nil
 }
 
-func nativeSandboxProfile(work, executable, proxyAddress, provider string) (string, error) {
+func nativeSandboxProfile(work, executable, proxyAddress, provider string, allowAGYBind bool) (string, error) {
 	_, port, err := net.SplitHostPort(proxyAddress)
 	if err != nil || port == "" {
 		return "", errors.New("invalid local proxy endpoint")
 	}
 	if !filepath.IsAbs(work) || !filepath.IsAbs(executable) {
 		return "", errors.New("invalid sandbox path")
+	}
+	if allowAGYBind && provider != "gemini" {
+		return "", errors.New("bind permission is only available for Antigravity CLI (agy)")
 	}
 	q := strconv.Quote
 	profile := `(version 1)
@@ -331,6 +334,10 @@ func nativeSandboxProfile(work, executable, proxyAddress, provider string) (stri
 (allow process-exec* (literal ` + q(executable) + `))
 (allow network-outbound (remote tcp "localhost:` + port + `"))
 `
+	if allowAGYBind {
+		// Explicit user opt-in: macOS cannot reliably scope bind to localhost or port zero.
+		profile += "(allow network-bind)\n"
+	}
 	profile += fmt.Sprintf("(allow ipc-posix-shm-read-data (ipc-posix-name %s))\n", q(fmt.Sprintf("apple.cfprefs.%dv1", os.Getuid())))
 	if provider == "codex" {
 		if root := codexVersionRoot(executable); root != "" {
@@ -491,7 +498,10 @@ func classifyCLIStderr(provider, diagnostic string) string {
 	denied := strings.Contains(text, "eperm") || strings.Contains(text, "eacces") || strings.Contains(text, "operation not permitted") || strings.Contains(text, "permission denied")
 	listener := strings.Contains(text, "listen") || strings.Contains(text, "listener") || strings.Contains(text, "bind")
 	if provider == "gemini" && denied && listener {
-		return "Antigravity CLI (agy) tried to open a network listener, which the existing OS sandbox blocks; VEMI did not broaden permissions"
+		if strings.Contains(text, ": listen:") {
+			return "Antigravity CLI (agy) requires local listening permission; --allow-agy-bind permits socket allocation only and inbound connections remain denied"
+		}
+		return "Antigravity CLI (agy) tried to open a network listener, which the existing OS sandbox blocks"
 	}
 	return ""
 }

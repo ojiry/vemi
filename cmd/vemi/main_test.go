@@ -132,3 +132,23 @@ func TestRemovedNodeGeminiOptionsStayRejected(t *testing.T) {
 		t.Fatal("Gemini auth home override accepted")
 	}
 }
+
+func TestAGYBindRequiresExplicitGeminiCLIOptIn(t *testing.T) {
+	base := []string{"review", "--agent", "gemini", "--model", "gemini-test", "--fixture", "x"}
+	o, err := parse(base)
+	if err != nil || o.allowAGYBind {
+		t.Fatalf("agy bind should be denied by default: options=%+v err=%v", o, err)
+	}
+	o, err = parse(append(append([]string{}, base...), "--allow-agy-bind"))
+	if err != nil || !o.allowAGYBind {
+		t.Fatalf("explicit Gemini CLI bind opt-in rejected: options=%+v err=%v", o, err)
+	}
+	for _, args := range [][]string{
+		{"review", "--agent", "codex", "--model", "gpt-test", "--fixture", "x", "--allow-agy-bind"},
+		{"review", "--agent", "gemini", "--transport", "api", "--model", "gemini-test", "--fixture", "x", "--allow-agy-bind"},
+	} {
+		if _, err := parse(args); err == nil {
+			t.Fatalf("non-Gemini-CLI bind opt-in accepted: %v", args)
+		}
+	}
+}
