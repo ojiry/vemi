@@ -1,9 +1,0 @@
-# Supply a verified Node base digest and exact Codex CLI version at build time.
-ARG NODE_BASE
-FROM ${NODE_BASE}
-ARG CODEX_VERSION
-RUN test -n "$CODEX_VERSION" && npm install --global "@openai/codex@$CODEX_VERSION"
-COPY codex.cjs /opt/vemi/codex.cjs
-USER 1000:1000
-WORKDIR /tmp
-ENTRYPOINT ["node", "/opt/vemi/codex.cjs"]

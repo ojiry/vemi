@@ -20,3 +20,7 @@ approve.json
 STOP
 review.lock
 review-*/
+
+# Local builds and external validation tools
+/bin/
+/work/
